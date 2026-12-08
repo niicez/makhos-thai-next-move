@@ -13,7 +13,7 @@ use makhos_engine::{
 };
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_MAX_NODES: u64 = 100_000_000;
+const DEFAULT_MAX_NODES: u64 = 3_500_000;
 const MIN_MAX_NODES: u64 = 10_000;
 const MAX_MAX_NODES: u64 = 1_000_000_000;
 

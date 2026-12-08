@@ -34,7 +34,7 @@ cargo run --release -p makhos-server -- --host 0.0.0.0 --port 8787 --tablebase-d
 
 1. The client mirrors the live position with the palette (always available), or by dragging legal moves.
 2. After every position change the client calls `POST /api/v1/legal-moves`; the response drives drag/tap highlighting and move validation.
-3. **Calculate best move** calls `POST /api/v1/best-move`. The search uses a fixed **100,000,000-node budget** with no wall-clock limit and returns the move from the deepest fully completed iteration.
+3. **Calculate best move** calls `POST /api/v1/best-move`. The search uses a fixed **3,500,000-node budget** (about one second single-threaded on a typical desktop) with no wall-clock limit and returns the move from the deepest fully completed iteration.
 4. If the position has at most four pieces and the generated tablebase covers it, the answer is exact: shortest proven win, proven draw, or longest resistance in a proven loss.
 5. **Next** applies the move to the tool board; **Undo** walks applied moves back.
 6. You replicate the move on the real game platform by hand.
@@ -60,7 +60,7 @@ The engine implements the standard Thai Sports Association 2018 rules:
 ## Search and tablebases
 
 - **Search**: negamax alpha-beta with PVS, iterative deepening, move ordering, a Zobrist transposition table, and quiescence over forced capture chains. Proven wins/losses take precedence over heuristic scores; shorter wins and longer losses are preferred.
-- **Budget**: 100M nodes. A partial iteration at budget exhaustion is discarded; the result comes from the deepest completed depth. A proven result stops the search early.
+- **Budget**: 3.5M nodes (about one second single-threaded). A partial iteration at budget exhaustion is discarded; the result comes from the deepest completed depth. A proven result stops the search early.
 - **Tablebases**: 3–4 piece distance-to-win tables generated locally by `makhos-tablegen`, loaded lazily by the server, and probed at the root and inside the search. Tables ignore repetition; the search history handles it. The 80-ply no-progress rule is applied at probe time (a win requiring more plies than remain becomes a draw).
 - The tablebase files live under `data/tablebases/` and are gitignored; regenerate or delete them freely.
 
@@ -105,7 +105,7 @@ Response:
 }
 ```
 
-`history` is the sequence of positions *before* the current one; it is used for threefold-repetition detection. `noProgress` is the number of plies since the last capture or man move. An optional `maxNodes` overrides the 100M budget for testing (clamped to 10,000–1,000,000,000).
+`history` is the sequence of positions *before* the current one; it is used for threefold-repetition detection. `noProgress` is the number of plies since the last capture or man move. An optional `maxNodes` overrides the 3.5M default for testing or advanced use (clamped to 10,000–1,000,000,000).
 
 Response (search result):
 

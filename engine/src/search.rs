@@ -7,7 +7,7 @@ use crate::tablebase::{probe_with_progress, score_from_value, Tablebase, TbValue
 use crate::types::*;
 
 pub const WIN: i32 = 1_000_000;
-pub const DEFAULT_MAX_NODES: u64 = 100_000_000;
+pub const DEFAULT_MAX_NODES: u64 = 3_500_000;
 const INF: i32 = WIN + 100;
 const WIN_THRESHOLD: i32 = WIN - 100_000;
 const MAX_QDEPTH: u32 = 24;
