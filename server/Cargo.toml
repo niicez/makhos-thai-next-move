@@ -1,0 +1,15 @@
+[package]
+name = "makhos-server"
+version = "0.1.0"
+edition = "2021"
+description = "Local web service for the Makhos Thai best-move calculator"
+
+[dependencies]
+makhos-engine = { path = "../engine" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

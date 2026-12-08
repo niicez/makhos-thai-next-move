@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Makhos Thai — Best Next Move</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header>
+  <h1>Makhos Thai — Best Next Move</h1>
+  <p class="sub">Official Thai checkers rules · Rust engine · runs locally</p>
+
+  <details class="rules">
+    <summary>Rules used — confirmed against the 2018 Thai Sports Association rulebook</summary>
+    <ul>
+      <li>8×8 board; play on the <strong>32 dark squares</strong> only. <strong>8 men per side</strong> on the two nearest rows (4 per row).</li>
+      <li><strong>Dark moves first</strong> (Dark sits at the bottom).</li>
+      <li>Men move one square diagonally forward only, and capture forward only: jump an adjacent enemy into the empty square immediately beyond.</li>
+      <li><strong>Captures are compulsory</strong> and chained: the same piece must continue while another capture is available. There is <strong>no maximum-capture rule</strong>.</li>
+      <li><strong>Flying kings</strong> move any distance along the four diagonals. A king capture takes the first enemy on the ray and lands on the square <strong>immediately behind</strong> it.</li>
+      <li>A man reaching the opponent’s last row <strong>promotes and the move ends immediately</strong>, even mid-capture.</li>
+      <li>A side with no legal move <strong>loses</strong> — there is no stalemate draw. Draws: threefold repetition and 80 plies without a capture or man move.</li>
+      <li>Source: <code>docs/research/makhos-thai-best-move-calculator.md</code>. Sanity check: the start position has <strong>7 legal moves</strong>, matching the published perft(1).</li>
+    </ul>
+  </details>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Board</h2>
+    <div class="board-wrap">
+      <div class="board" id="board" role="grid" aria-label="Makhos Thai board"></div>
+    </div>
+
+    <div class="result idle" id="result" aria-live="polite"></div>
+    <div class="warning" id="warning" hidden></div>
+    <div class="chooser" id="chooser" hidden></div>
+
+    <div class="palette" id="palette">
+      <button type="button" class="tool active" data-tool="select" title="Select a piece, then click a highlighted destination. You can also drag a piece.">
+        <span class="dot select-dot">✥</span> Select / move
+      </button>
+      <button type="button" class="tool" data-tool="lm" title="Place a Light man">
+        <span class="dot light-dot"></span> Light man
+      </button>
+      <button type="button" class="tool" data-tool="lk" title="Place a Light king">
+        <span class="dot light-dot">♛</span> Light king
+      </button>
+      <button type="button" class="tool" data-tool="dm" title="Place a Dark man">
+        <span class="dot dark-dot"></span> Dark man
+      </button>
+      <button type="button" class="tool" data-tool="dk" title="Place a Dark king">
+        <span class="dot dark-dot">♛</span> Dark king
+      </button>
+      <button type="button" class="tool" data-tool="erase" title="Erase a square">
+        <span class="dot erase-dot">✕</span> Eraser
+      </button>
+    </div>
+    <p class="hint">Drag a piece of the side to move to a highlighted square, or use Select / move and tap. Palette tools place pieces on click; Eraser clears. The palette is always available for setup.</p>
+
+    <div class="side-toggle" role="group" aria-label="Side to move">
+      <button type="button" class="side-btn active" id="turnLight">Light to move</button>
+      <button type="button" class="side-btn" id="turnDark">Dark to move</button>
+    </div>
+
+    <div class="controls">
+      <button type="button" class="btn primary" id="calculateBtn">Calculate best move</button>
+      <button type="button" class="btn" id="nextBtn" disabled>Next</button>
+      <button type="button" class="btn" id="undoBtn" disabled>Undo</button>
+      <button type="button" class="btn" id="resetBtn">Reset start</button>
+      <button type="button" class="btn" id="clearBtn">Clear board</button>
+      <button type="button" class="btn" id="flipBtn">Flip board</button>
+    </div>
+
+    <div class="budget-row">
+      <label for="budget">Search time</label>
+      <select id="budget">
+        <option value="1000" selected>1 second</option>
+        <option value="3000">3 seconds</option>
+        <option value="10000">10 seconds</option>
+      </select>
+      <span class="hint">The engine stops at the selected time.</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <h2>Current state</h2>
+    <div class="state" id="statePanel"></div>
+    <p class="hint">“Applied moves on tool” counts moves applied with <strong>Next</strong>, dragging, or tapping since the last board edit. Undo walks those back.</p>
+  </aside>
+</main>
+
+<section class="walkthroughs">
+  <h2>Guided walkthroughs</h2>
+  <p class="sub">Each tab resets the board to a known position. Press the highlighted step to advance.</p>
+  <div class="tabs" id="scenarioTabs"></div>
+  <div class="scenario" id="scenarioBody"></div>
+</section>
+
+<footer>
+  The calculator runs locally: the Rust engine is behind a local HTTP service and no position data leaves this machine. Worst cases to probe: forced multi-jumps, promotion mid-capture, a side with no pieces, a side with no legal moves, and re-syncing after the real opponent deviates.
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>

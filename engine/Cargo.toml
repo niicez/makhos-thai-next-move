@@ -1,0 +1,12 @@
+[package]
+name = "makhos-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Rules and search engine for Makhos Thai (Thai checkers)"
+
+[lib]
+name = "makhos_engine"
+path = "src/lib.rs"
+
+[dependencies]
+arrayvec = "0.7"

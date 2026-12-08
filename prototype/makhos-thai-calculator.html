@@ -89,6 +89,7 @@
     overflow: hidden;
     background: #5b4633;
     user-select: none;
+    touch-action: none;
   }
   .cell {
     position: relative;
@@ -142,6 +143,11 @@
     font-size: min(5vw, 28px);
     text-shadow: 0 0 4px #fff;
     pointer-events: none;
+  }
+  .move-source { box-shadow: inset 0 0 0 4px #2563eb; }
+  .move-dest {
+    box-shadow: inset 0 0 0 3px #60a5fa;
+    background-image: radial-gradient(circle at 50% 50%, rgba(37, 99, 235, .3) 0 16%, transparent 17%);
   }
   .badge {
     position: absolute;
@@ -197,6 +203,7 @@
   .dot.light-dot { background: radial-gradient(circle at 35% 30%, #fffdf5, #e8d2a6); border-color: #8a6a45; color: #6b4b2a; }
   .dot.dark-dot { background: radial-gradient(circle at 35% 30%, #4b5563, #111827); border-color: #000; color: #f9fafb; }
   .dot.erase-dot { background: #fff; border-color: #cbd5e1; color: #64748b; font-weight: 700; }
+  .dot.select-dot { background: #eef2ff; border-color: #6366f1; color: #4338ca; font-weight: 700; }
   .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
   .side-toggle { display: flex; gap: 6px; margin-top: 12px; }
   .side-btn {
@@ -252,6 +259,41 @@
     margin-right: 6px;
   }
   .stats { color: #475569; font-size: 12.5px; }
+  .warning {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 13px;
+  }
+  .warning[hidden] { display: none; }
+  .chooser {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    font-size: 14px;
+  }
+  .chooser[hidden] { display: none; }
+  .chooser h3 { margin: 0 0 4px; font-size: 14px; }
+  .chooser button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    margin-top: 6px;
+    border: 1px solid #93c5fd;
+    background: #fff;
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+    color: var(--ink);
+  }
+  .chooser button:hover { background: #dbeafe; }
+  .chooser button.cancel { border-style: dashed; color: var(--muted); }
   .state { display: grid; gap: 6px; margin-top: 4px; }
   .state div {
     display: flex;
@@ -334,9 +376,14 @@
     </div>
 
     <div class="result idle" id="result" aria-live="polite"></div>
+    <div class="warning" id="warning" hidden></div>
+    <div class="chooser" id="chooser" hidden></div>
 
     <div class="palette" id="palette">
-      <button type="button" class="tool active" data-tool="lm" title="Place a Light man">
+      <button type="button" class="tool active" data-tool="select" title="Select a piece, then click a highlighted destination. You can also drag a piece.">
+        <span class="dot select-dot">✥</span> Select / move
+      </button>
+      <button type="button" class="tool" data-tool="lm" title="Place a Light man">
         <span class="dot light-dot"></span> Light man
       </button>
       <button type="button" class="tool" data-tool="lk" title="Place a Light king">
@@ -352,7 +399,7 @@
         <span class="dot erase-dot">✕</span> Eraser
       </button>
     </div>
-    <p class="hint">Tap/click a square to place the selected piece; choose Eraser (or right-click) to clear a square. The board is always editable — resync it by hand whenever the real game diverges.</p>
+    <p class="hint">Drag a piece of the side to move to a highlighted square, or use Select / move and tap. Palette tools place pieces on click; Eraser clears. The palette is always available for setup.</p>
 
     <div class="side-toggle" role="group" aria-label="Side to move">
       <button type="button" class="side-btn active" id="turnLight">Light to move</button>
@@ -766,7 +813,9 @@
     noProgress: 0,
     history: [],
     suggestion: null,
-    tool: 'lm',
+    selection: null,
+    chooser: null,
+    tool: 'select',
     flipped: false,
     calculating: false,
     gameOver: null,
@@ -805,6 +854,10 @@
             if (step.to === i) { cls += ' suggest-land'; badge = String(k + 1); }
             if (step.captured === i) cls += ' suggest-captured';
           }
+        }
+        if (ui.selection) {
+          if (ui.selection.from === i) cls += ' move-source';
+          if (ui.selection.targets.has(i)) cls += ' move-dest';
         }
 
         let inner = '';
@@ -868,6 +921,70 @@
       r.timeMs + ' ms · ' + escapeHtml(scoreText) + '</div>';
   }
 
+  /* ---------- position warnings ---------- */
+
+  function positionWarning(board) {
+    const issues = [];
+    const counts = Makhos.pieceCounts(board);
+    if (counts.light.total > 8) issues.push('Light has ' + counts.light.total + ' pieces (max 8).');
+    if (counts.dark.total > 8) issues.push('Dark has ' + counts.dark.total + ' pieces (max 8).');
+    for (let i = 0; i < 64; i++) {
+      const p = board[i];
+      if (!p) continue;
+      const r = Math.floor(i / 8), c = i % 8;
+      if (!Makhos.isPlayable(r, c)) issues.push('A piece on ' + Makhos.squareName(i) + ' sits on a light square.');
+      if (!Makhos.isKing(p)) {
+        const side = p > 0 ? 1 : -1;
+        const promoRow = side === 1 ? 7 : 0;
+        if (r === promoRow) {
+          issues.push('An unpromoted ' + Makhos.sideName(side) + ' man on ' + Makhos.squareName(i) + ' is on its promotion row.');
+        }
+      }
+    }
+    return issues;
+  }
+
+  function renderWarning() {
+    const el = $('warning');
+    const issues = positionWarning(ui.board);
+    if (issues.length === 0) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    el.hidden = false;
+    el.innerHTML = '<strong>Position warning (calculation still allowed):</strong> ' + issues.map(escapeHtml).join(' ');
+  }
+
+  /* ---------- ambiguous capture chooser ---------- */
+
+  function moveDetailText(move) {
+    const caps = [];
+    for (const step of move.path) {
+      if (step.captured !== null && step.captured !== undefined) caps.push(Makhos.squareName(step.captured));
+    }
+    const base = Makhos.moveText(move);
+    return caps.length ? base + ' — captures ' + caps.join(', ') : base;
+  }
+
+  function renderChooser() {
+    const el = $('chooser');
+    if (!ui.chooser) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    el.hidden = false;
+    const buttons = ui.chooser.moves.map(function (move, k) {
+      return '<button type="button" data-choice="' + k + '">' + escapeHtml(moveDetailText(move)) + '</button>';
+    }).join('');
+    el.innerHTML =
+      '<h3>Which capture chain?</h3>' +
+      '<p class="hint">Two or more legal chains end on ' + escapeHtml(Makhos.squareName(ui.chooser.dest)) + '. Pick one.</p>' +
+      buttons +
+      '<button type="button" class="cancel" data-choice="cancel">Cancel</button>';
+  }
+
   /* ---------- state rendering ---------- */
 
   function renderState() {
@@ -907,6 +1024,8 @@
   function render() {
     renderBoard();
     renderResult();
+    renderWarning();
+    renderChooser();
     renderState();
     renderControls();
     renderWalkthrough();
@@ -921,6 +1040,8 @@
     ui.noProgress = 0;
     ui.history = [];
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
     ui.lastAction = note;
@@ -930,6 +1051,8 @@
   function setSide(side) {
     ui.side = side;
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.lastAction = 'Side to move set to ' + Makhos.sideName(side);
     render();
@@ -938,21 +1061,117 @@
   function paint(idx, piece) {
     ui.board[idx] = piece;
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.history = [];
     ui.lastAction = 'Edited ' + Makhos.squareName(idx);
     render();
   }
 
-  function nextMove() {
-    if (!ui.suggestion || ui.calculating) return;
+  function targetsFor(from) {
+    const moves = Makhos.legalMoves({ board: ui.board, side: ui.side });
+    const map = new Map();
+    for (const move of moves) {
+      if (move.path[0].from !== from) continue;
+      const dest = move.path[move.path.length - 1].to;
+      if (!map.has(dest)) map.set(dest, []);
+      map.get(dest).push(move);
+    }
+    return map;
+  }
+
+  function selectPiece(from) {
+    const targets = targetsFor(from);
+    if (targets.size === 0) {
+      const all = Makhos.legalMoves({ board: ui.board, side: ui.side });
+      ui.selection = null;
+      ui.chooser = null;
+      ui.lastAction = all.length > 0
+        ? 'A capture is compulsory — select a capturing piece.'
+        : 'No legal moves for that piece.';
+      render();
+      return;
+    }
+    ui.selection = { from: from, targets: targets };
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.chooser = null;
+    ui.lastAction = 'Selected ' + Makhos.squareName(from);
+    render();
+  }
+
+  function clearSelection() {
+    if (!ui.selection && !ui.chooser) return;
+    ui.selection = null;
+    ui.chooser = null;
+    render();
+  }
+
+  function chooseAndPlay(moves) {
+    if (!moves || moves.length === 0) return;
+    if (moves.length === 1) {
+      playMove(moves[0], 'Played');
+      return;
+    }
+    ui.chooser = {
+      dest: moves[0].path[moves[0].path.length - 1].to,
+      moves: moves
+    };
+    ui.suggestion = null;
+    ui.lastAction = 'Choose a capture chain';
+    render();
+  }
+
+  function handleTap(idx) {
+    if (ui.calculating) return;
+
+    if (ui.chooser) {
+      ui.chooser = null;
+      ui.selection = null;
+      ui.lastAction = 'Capture choice cancelled';
+      render();
+      return;
+    }
+
+    const piece = ui.board[idx];
+
+    if (ui.tool !== 'select') {
+      const toolPiece = TOOL_PIECES[ui.tool];
+      if (toolPiece !== Makhos.EMPTY && !Makhos.isPlayable(Math.floor(idx / 8), idx % 8)) return;
+      paint(idx, toolPiece);
+      return;
+    }
+
+    if (ui.selection) {
+      if (ui.selection.targets.has(idx)) {
+        chooseAndPlay(ui.selection.targets.get(idx));
+        return;
+      }
+      if (ui.selection.from === idx) {
+        clearSelection();
+        return;
+      }
+      if (piece !== Makhos.EMPTY && (piece > 0 ? 1 : -1) === ui.side) {
+        selectPiece(idx);
+        return;
+      }
+      clearSelection();
+      return;
+    }
+
+    if (piece !== Makhos.EMPTY && (piece > 0 ? 1 : -1) === ui.side) {
+      selectPiece(idx);
+    }
+  }
+
+  function playMove(move, verb) {
     ui.history.push({
       board: ui.board.slice(),
       side: ui.side,
       ply: ui.ply,
       noProgress: ui.noProgress
     });
-    const move = ui.suggestion.move;
     const nextState = Makhos.applyMove({
       board: ui.board,
       side: ui.side,
@@ -964,9 +1183,16 @@
     ui.ply = nextState.ply;
     ui.noProgress = nextState.noProgress;
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
-    ui.lastAction = 'Applied ' + Makhos.moveText(move);
+    ui.lastAction = (verb || 'Played') + ' ' + Makhos.moveText(move);
     render();
+  }
+
+  function nextMove() {
+    if (!ui.suggestion || ui.calculating) return;
+    playMove(ui.suggestion.move, 'Applied');
   }
 
   function undo() {
@@ -977,6 +1203,8 @@
     ui.ply = prev.ply;
     ui.noProgress = prev.noProgress;
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.lastAction = 'Undid the last applied move';
     render();
@@ -989,6 +1217,8 @@
     ui.noProgress = 0;
     ui.history = [];
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
     ui.lastAction = 'Reset to the starting position';
@@ -1001,6 +1231,8 @@
     ui.noProgress = 0;
     ui.history = [];
     ui.suggestion = null;
+    ui.selection = null;
+    ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
     ui.lastAction = 'Cleared the board';
@@ -1009,6 +1241,9 @@
 
   function calculate() {
     if (ui.calculating) return;
+
+    ui.selection = null;
+    ui.chooser = null;
 
     const state = {
       board: ui.board.slice(),
@@ -1161,27 +1396,152 @@
 
   /* ---------- wiring ---------- */
 
+  /* ---------- drag and drop ---------- */
+
+  let drag = null;
+
+  function cellFromPoint(x, y) {
+    const el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    const cell = el.closest('[data-idx]');
+    return cell ? Number(cell.dataset.idx) : null;
+  }
+
+  function beginDrag(e) {
+    if (ui.calculating) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    const cell = e.target.closest('[data-idx]');
+    if (!cell) return;
+    const idx = Number(cell.dataset.idx);
+    const piece = ui.board[idx];
+    const hasPiece = piece !== Makhos.EMPTY;
+    const own = hasPiece && (piece > 0 ? 1 : -1) === ui.side;
+    drag = {
+      pointerId: e.pointerId,
+      from: idx,
+      own: own,
+      hasPiece: hasPiece,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      active: false,
+      targets: own ? targetsFor(idx) : new Map()
+    };
+    const boardEl = $('board');
+    if (boardEl.setPointerCapture) {
+      try { boardEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+  }
+
+  function moveDrag(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.moved && (dx * dx + dy * dy) > 36) drag.moved = true;
+    if (!drag.active && drag.moved && drag.hasPiece) {
+      drag.active = true;
+      ui.suggestion = null;
+      ui.chooser = null;
+      if (drag.own) ui.selection = { from: drag.from, targets: drag.targets };
+      ui.lastAction = drag.own
+        ? 'Dragging ' + Makhos.squareName(drag.from)
+        : 'Only the side to move can move.';
+      render();
+    }
+  }
+
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const d = drag;
+    drag = null;
+
+    if (!d.active) {
+      if (d.moved) {
+        ui.lastAction = 'Drag cancelled';
+        render();
+        return;
+      }
+      handleTap(d.from);
+      return;
+    }
+
+    const idx = cellFromPoint(e.clientX, e.clientY);
+
+    if (idx === d.from) {
+      ui.selection = null;
+      ui.lastAction = 'Move cancelled';
+      render();
+      return;
+    }
+    if (idx !== null && d.targets.has(idx)) {
+      chooseAndPlay(d.targets.get(idx));
+      return;
+    }
+
+    ui.selection = null;
+    const all = Makhos.legalMoves({ board: ui.board, side: ui.side });
+    let reason = 'Not a legal move — snapped back.';
+    if (!d.own) reason = 'Only the side to move can move.';
+    else if (d.targets.size === 0) {
+      reason = all.length > 0
+        ? 'A capture is compulsory — select a capturing piece.'
+        : 'No legal moves for that piece.';
+    }
+    ui.lastAction = reason;
+    render();
+  }
+
+  /* ---------- wiring ---------- */
+
   $('board').addEventListener('click', function (e) {
+    if (e.detail !== 0) return; // pointer interactions are handled by pointer events
     const btn = e.target.closest('[data-idx]');
     if (!btn) return;
-    const idx = Number(btn.dataset.idx);
-    const piece = TOOL_PIECES[ui.tool];
-    if (piece !== Makhos.EMPTY && !Makhos.isPlayable(Math.floor(idx / 8), idx % 8)) return;
-    paint(idx, piece);
+    handleTap(Number(btn.dataset.idx));
   });
 
   $('board').addEventListener('contextmenu', function (e) {
     e.preventDefault();
+    if (e.button !== 2) return; // don't let touch long-press erase
     const btn = e.target.closest('[data-idx]');
     if (!btn) return;
     paint(Number(btn.dataset.idx), Makhos.EMPTY);
+  });
+
+  $('board').addEventListener('pointerdown', beginDrag);
+  window.addEventListener('pointermove', moveDrag);
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', function (e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag = null;
+    ui.selection = null;
+    ui.chooser = null;
+    ui.lastAction = 'Move cancelled';
+    render();
   });
 
   $('palette').addEventListener('click', function (e) {
     const btn = e.target.closest('[data-tool]');
     if (!btn) return;
     ui.tool = btn.dataset.tool;
+    ui.selection = null;
+    ui.chooser = null;
     render();
+  });
+
+  $('chooser').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-choice]');
+    if (!btn) return;
+    if (btn.dataset.choice === 'cancel') {
+      ui.chooser = null;
+      ui.selection = null;
+      ui.lastAction = 'Capture choice cancelled';
+      render();
+      return;
+    }
+    if (!ui.chooser) return;
+    const move = ui.chooser.moves[Number(btn.dataset.choice)];
+    if (move) playMove(move, 'Played');
   });
 
   $('turnLight').addEventListener('click', function () { setSide(1); });
