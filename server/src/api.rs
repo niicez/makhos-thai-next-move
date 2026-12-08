@@ -8,21 +8,25 @@ use axum::{
     Router,
 };
 use makhos_engine::{
-    best_move as engine_best_move, legal_moves as engine_legal_moves, cell_index, DrawReason,
-    Limits, Position, SearchSource, SearchStatus, Side, Tablebase, WIN,
+    best_move as engine_best_move, cell_index, legal_moves as engine_legal_moves, DrawReason,
+    Limits, Position, SearchSource, SearchStatus, Side, Tablebase, DEFAULT_MAX_NODES, WIN,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::Semaphore;
 
-const DEFAULT_MAX_NODES: u64 = 3_500_000;
 const MIN_MAX_NODES: u64 = 10_000;
 const MAX_MAX_NODES: u64 = 1_000_000_000;
+pub(crate) const MAX_THREADS: u32 = 32;
+const MAX_CONCURRENT_SEARCHES: usize = 2;
 
 #[derive(Clone)]
 pub struct AppState {
     pub tablebase: Arc<Tablebase>,
+    pub default_threads: u32,
+    pub search_slots: Arc<Semaphore>,
 }
 
-pub fn router(tablebase: Arc<Tablebase>) -> Router {
+pub fn router(tablebase: Arc<Tablebase>, default_threads: u32) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/styles.css", get(styles))
@@ -30,7 +34,11 @@ pub fn router(tablebase: Arc<Tablebase>) -> Router {
         .route("/api/v1/health", get(health))
         .route("/api/v1/legal-moves", post(legal_moves))
         .route("/api/v1/best-move", post(best_move))
-        .with_state(AppState { tablebase })
+        .with_state(AppState {
+            tablebase,
+            default_threads,
+            search_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
+        })
 }
 
 async fn index() -> impl IntoResponse {
@@ -116,6 +124,8 @@ struct BestMoveRequest {
     max_nodes: Option<u64>,
     #[serde(default)]
     depth: Option<u32>,
+    #[serde(default)]
+    threads: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -208,13 +218,29 @@ async fn best_move(
         .max_nodes
         .unwrap_or(DEFAULT_MAX_NODES)
         .clamp(MIN_MAX_NODES, MAX_MAX_NODES);
+    let threads = request
+        .threads
+        .unwrap_or(state.default_threads)
+        .clamp(1, MAX_THREADS);
     let limits = Limits {
         max_nodes,
         max_depth: request.depth.unwrap_or(64).clamp(1, 64),
+        threads,
     };
+
+    let permit = state
+        .search_slots
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| ApiError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: "search queue unavailable".to_string(),
+        })?;
 
     let tablebase = state.tablebase.clone();
     let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         engine_best_move(
             &position,
             &previous_keys,

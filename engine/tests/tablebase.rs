@@ -40,6 +40,7 @@ fn generates_two_piece_tables_and_probes_a_draw() {
         Limits {
             max_nodes: 100_000,
             max_depth: 8,
+            threads: 1,
         },
         Some(&tablebase),
     );

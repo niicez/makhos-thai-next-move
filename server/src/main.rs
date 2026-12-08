@@ -24,6 +24,10 @@ struct Args {
     /// Directory containing generated 3–4 piece DTM tablebases.
     #[arg(long, default_value = "data/tablebases")]
     tablebase_dir: String,
+
+    /// Number of search threads per calculation. Defaults to min(8, logical cores).
+    #[arg(long)]
+    threads: Option<u32>,
 }
 
 #[tokio::main]
@@ -39,10 +43,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     let local = listener.local_addr()?;
 
+    let default_threads = args
+        .threads
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map(|count| count.get() as u32)
+                .unwrap_or(1)
+                .min(8)
+        })
+        .clamp(1, api::MAX_THREADS);
+
     let tablebase_exists = std::path::Path::new(&args.tablebase_dir).exists();
     let tablebase = Arc::new(Tablebase::open(args.tablebase_dir.clone()));
 
     println!("Makhos Thai calculator: http://{local}");
+    println!("Search threads: {default_threads}");
     println!(
         "Tablebases: {} ({})",
         args.tablebase_dir,
@@ -54,7 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!("Press Ctrl+C to stop.");
 
-    axum::serve(listener, api::router(tablebase))
+    axum::serve(listener, api::router(tablebase, default_threads))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 

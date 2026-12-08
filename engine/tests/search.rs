@@ -20,6 +20,7 @@ fn finds_forced_triple_capture() {
         Limits {
             max_nodes: 500_000,
             max_depth: 8,
+            threads: 1,
         },
         None,
     );
@@ -40,6 +41,7 @@ fn start_position_searches_within_budget() {
         Limits {
             max_nodes: 2_000_000,
             max_depth: 64,
+            threads: 1,
         },
         None,
     );
@@ -48,6 +50,34 @@ fn start_position_searches_within_budget() {
     assert!(result.best.is_some());
     assert!(
         result.nodes <= 2_000_000,
+        "node budget exceeded: {}",
+        result.nodes
+    );
+}
+
+#[test]
+fn parallel_search_stays_within_budget() {
+    let position = Position::start();
+    let result = best_move(
+        &position,
+        &[],
+        Limits {
+            max_nodes: 1_000_000,
+            max_depth: 64,
+            threads: 4,
+        },
+        None,
+    );
+
+    assert_eq!(result.status, SearchStatus::Ok);
+    assert!(result.best.is_some());
+    assert!(
+        result.depth >= 1,
+        "parallel search completed no depth: {}",
+        result.depth
+    );
+    assert!(
+        result.nodes <= 1_000_000,
         "node budget exceeded: {}",
         result.nodes
     );
@@ -63,6 +93,7 @@ fn no_progress_is_a_draw() {
         Limits {
             max_nodes: 200_000,
             max_depth: 8,
+            threads: 1,
         },
         None,
     );
@@ -82,6 +113,7 @@ fn threefold_is_a_draw() {
         Limits {
             max_nodes: 200_000,
             max_depth: 8,
+            threads: 1,
         },
         None,
     );
@@ -98,6 +130,7 @@ fn no_legal_moves_is_game_over() {
         Limits {
             max_nodes: 200_000,
             max_depth: 8,
+            threads: 1,
         },
         None,
     );

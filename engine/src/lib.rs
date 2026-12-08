@@ -17,7 +17,7 @@ pub mod zobrist;
 pub use movegen::{legal_moves, perft};
 pub use position::Position;
 pub use search::{
-    best_move, DrawReason, Limits, SearchResult, SearchSource, SearchStatus, WIN,
+    best_move, DrawReason, Limits, SearchResult, SearchSource, SearchStatus, DEFAULT_MAX_NODES, WIN,
 };
 pub use tablebase::{Tablebase, TbValue, Wdl};
 pub use types::{cell_index, Move, Side};

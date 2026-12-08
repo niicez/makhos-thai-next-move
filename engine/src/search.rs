@@ -1,4 +1,6 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crate::eval::evaluate;
 use crate::movegen::{legal_moves, MoveList};
@@ -7,12 +9,13 @@ use crate::tablebase::{probe_with_progress, score_from_value, Tablebase, TbValue
 use crate::types::*;
 
 pub const WIN: i32 = 1_000_000;
-pub const DEFAULT_MAX_NODES: u64 = 3_500_000;
+pub const DEFAULT_MAX_NODES: u64 = 50_000_000;
 const INF: i32 = WIN + 100;
 const WIN_THRESHOLD: i32 = WIN - 100_000;
 const MAX_QDEPTH: u32 = 24;
 const NO_PROGRESS_LIMIT: u16 = 80;
-const TT_SIZE: usize = 1 << 16;
+const TT_SIZE: usize = 1 << 18;
+const NODE_CHUNK: u64 = 1024;
 const TT_EXACT: u8 = 0;
 const TT_LOWER: u8 = 1;
 const TT_UPPER: u8 = 2;
@@ -23,6 +26,8 @@ pub struct Limits {
     pub max_nodes: u64,
     /// Internal safety cap; the node budget is the real stopping rule.
     pub max_depth: u32,
+    /// Search threads. Values below 2 use the deterministic single-threaded path.
+    pub threads: u32,
 }
 
 impl Default for Limits {
@@ -30,6 +35,7 @@ impl Default for Limits {
         Self {
             max_nodes: DEFAULT_MAX_NODES,
             max_depth: 64,
+            threads: 1,
         }
     }
 }
@@ -111,11 +117,69 @@ fn order_moves(moves: &mut MoveList, tt_best_key: u64) {
         .sort_unstable_by(|a, b| rank(b, tt_best_key).cmp(&rank(a, tt_best_key)));
 }
 
+/// A node budget shared by all search threads. Threads reserve chunks so the
+/// hot path does not contend on a single atomic for every node.
+struct NodeBudget {
+    max: u64,
+    reserved: AtomicU64,
+}
+
+impl NodeBudget {
+    fn new(max: u64) -> Self {
+        Self {
+            max,
+            reserved: AtomicU64::new(0),
+        }
+    }
+
+    /// Reserve up to `want` nodes, returning how many were granted (0 when the
+    /// budget is exhausted).
+    fn reserve(&self, want: u64) -> u64 {
+        let mut current = self.reserved.load(Ordering::Relaxed);
+        loop {
+            let available = self.max.saturating_sub(current);
+            if available == 0 {
+                return 0;
+            }
+            let take = want.min(available);
+            match self.reserved.compare_exchange_weak(
+                current,
+                current + take,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return take,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    fn exhausted(&self) -> bool {
+        self.reserved.load(Ordering::Relaxed) >= self.max
+    }
+}
+
+fn fill_repetition(repetition: &mut HashMap<u64, u8>, previous_keys: &[u64], current_key: u64) {
+    repetition.clear();
+    for &key in previous_keys {
+        let count = repetition.entry(key).or_insert(0u8);
+        *count = count.saturating_add(1);
+    }
+    let count = repetition.entry(current_key).or_insert(0u8);
+    *count = count.saturating_add(1);
+}
+
+struct RootBest {
+    score: i32,
+    index: usize,
+}
+
 struct Searcher<'a> {
     tt: Vec<Entry>,
     repetition: HashMap<u64, u8>,
     nodes: u64,
-    max_nodes: u64,
+    chunk_left: u64,
+    budget: Arc<NodeBudget>,
     out_of_nodes: bool,
     tablebase: Option<&'a Tablebase>,
 }
@@ -124,25 +188,27 @@ impl<'a> Searcher<'a> {
     fn new(
         previous_keys: &[u64],
         current_key: u64,
-        max_nodes: u64,
+        budget: Arc<NodeBudget>,
         tablebase: Option<&'a Tablebase>,
     ) -> Self {
         let mut repetition = HashMap::new();
-        for &key in previous_keys {
-            let count = repetition.entry(key).or_insert(0u8);
-            *count = count.saturating_add(1);
-        }
-        let count = repetition.entry(current_key).or_insert(0u8);
-        *count = count.saturating_add(1);
+        fill_repetition(&mut repetition, previous_keys, current_key);
 
         Self {
             tt: vec![Entry::default(); TT_SIZE],
             repetition,
             nodes: 0,
-            max_nodes,
+            chunk_left: 0,
+            budget,
             out_of_nodes: false,
             tablebase,
         }
+    }
+
+    /// Reset the repetition path for a new root move while keeping the TT warm.
+    fn reset_path(&mut self, previous_keys: &[u64], current_key: u64, child_key: u64) {
+        fill_repetition(&mut self.repetition, previous_keys, current_key);
+        self.push(child_key);
     }
 
     fn push(&mut self, key: u64) {
@@ -167,11 +233,16 @@ impl<'a> Searcher<'a> {
         if self.out_of_nodes {
             return false;
         }
-        self.nodes += 1;
-        if self.nodes >= self.max_nodes {
-            self.out_of_nodes = true;
-            return false;
+        if self.chunk_left == 0 {
+            let chunk = self.budget.reserve(NODE_CHUNK);
+            if chunk == 0 {
+                self.out_of_nodes = true;
+                return false;
+            }
+            self.chunk_left = chunk;
         }
+        self.chunk_left -= 1;
+        self.nodes += 1;
         true
     }
 
@@ -491,8 +562,50 @@ pub fn best_move(
         }
     }
 
-    let mut searcher = Searcher::new(previous_keys, current_key, limits.max_nodes, tablebase);
-    order_moves(&mut moves, 0);
+    if limits.threads <= 1 || moves.len() <= 1 {
+        search_sequential(
+            position,
+            &mut moves,
+            previous_keys,
+            current_key,
+            limits,
+            tablebase,
+        )
+    } else {
+        search_parallel(
+            position,
+            &mut moves,
+            previous_keys,
+            current_key,
+            limits,
+            tablebase,
+        )
+    }
+}
+
+fn search_result(best: Move, best_score: i32, depth: u32, nodes: u64) -> SearchResult {
+    SearchResult {
+        status: SearchStatus::Ok,
+        best: Some(best),
+        score: best_score,
+        depth,
+        nodes,
+        source: SearchSource::Search,
+        proven: best_score.abs() > WIN_THRESHOLD,
+    }
+}
+
+fn search_sequential(
+    position: &Position,
+    moves: &mut MoveList,
+    previous_keys: &[u64],
+    current_key: u64,
+    limits: Limits,
+    tablebase: Option<&Tablebase>,
+) -> SearchResult {
+    let budget = Arc::new(NodeBudget::new(limits.max_nodes));
+    let mut searcher = Searcher::new(previous_keys, current_key, budget, tablebase);
+    order_moves(moves, 0);
 
     let mut best = moves[0];
     let mut best_score = 0;
@@ -548,13 +661,91 @@ pub fn best_move(
         }
     }
 
-    SearchResult {
-        status: SearchStatus::Ok,
-        best: Some(best),
-        score: best_score,
-        depth: depth_done,
-        nodes: searcher.nodes,
-        source: SearchSource::Search,
-        proven: best_score.abs() > WIN_THRESHOLD,
+    search_result(best, best_score, depth_done, searcher.nodes)
+}
+
+fn search_parallel(
+    position: &Position,
+    moves: &mut MoveList,
+    previous_keys: &[u64],
+    current_key: u64,
+    limits: Limits,
+    tablebase: Option<&Tablebase>,
+) -> SearchResult {
+    let thread_count = (limits.threads as usize).clamp(1, moves.len());
+    let budget = Arc::new(NodeBudget::new(limits.max_nodes));
+    let mut searchers: Vec<_> = (0..thread_count)
+        .map(|_| Searcher::new(previous_keys, current_key, budget.clone(), tablebase))
+        .collect();
+
+    order_moves(moves, 0);
+
+    let mut best = moves[0];
+    let mut best_score = 0;
+    let mut depth_done = 0;
+
+    for depth in 1..=limits.max_depth.max(1) {
+        if budget.exhausted() {
+            break;
+        }
+
+        let alpha = AtomicI32::new(-INF);
+        let root_best = Mutex::new(RootBest {
+            score: -INF,
+            index: 0,
+        });
+        let next_move = AtomicUsize::new(0);
+        let completed = AtomicUsize::new(0);
+        let moves_ref: &MoveList = moves;
+
+        std::thread::scope(|scope| {
+            for searcher in searchers.iter_mut() {
+                let alpha = &alpha;
+                let root_best = &root_best;
+                let next_move = &next_move;
+                let completed = &completed;
+                scope.spawn(move || loop {
+                    let index = next_move.fetch_add(1, Ordering::Relaxed);
+                    if index >= moves_ref.len() {
+                        break;
+                    }
+                    let mv = moves_ref[index];
+                    let child = position.apply(&mv);
+                    let child_key = child.key();
+                    searcher.reset_path(previous_keys, current_key, child_key);
+                    let root_alpha = alpha.load(Ordering::Relaxed);
+                    let score = -searcher.negamax(&child, depth - 1, -INF, -root_alpha, 1);
+                    if searcher.out_of_nodes {
+                        break;
+                    }
+                    completed.fetch_add(1, Ordering::Relaxed);
+
+                    let mut current = root_best.lock().expect("root best lock");
+                    if score > current.score {
+                        current.score = score;
+                        current.index = index;
+                        alpha.fetch_max(score, Ordering::Relaxed);
+                    }
+                });
+            }
+        });
+
+        if completed.load(Ordering::Relaxed) != moves.len() {
+            break;
+        }
+
+        let RootBest { score, index } = *root_best.lock().expect("root best lock");
+        best = moves[index];
+        best_score = score;
+        depth_done = depth;
+        moves.as_mut_slice().swap(0, index);
+
+        // A proven win/loss cannot be improved by searching deeper.
+        if best_score.abs() > WIN_THRESHOLD {
+            break;
+        }
     }
+
+    let nodes = searchers.iter().map(|searcher| searcher.nodes).sum();
+    search_result(best, best_score, depth_done, nodes)
 }
