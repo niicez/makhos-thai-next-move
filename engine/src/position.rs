@@ -6,6 +6,8 @@ pub struct Position {
     pub squares: [u8; NSQ],
     pub side: Side,
     pub no_progress: u16,
+    /// Number of pieces on the board, maintained incrementally.
+    pub piece_count: u8,
 }
 
 impl Position {
@@ -22,6 +24,7 @@ impl Position {
             squares,
             side: Side::Dark,
             no_progress: 0,
+            piece_count: 16,
         }
     }
 
@@ -58,10 +61,12 @@ impl Position {
             };
             squares[(row * 4 + col / 2) as usize] = piece;
         }
+        let piece_count = squares.iter().filter(|&&piece| piece != EMPTY).count() as u8;
         Ok(Position {
             squares,
             side,
             no_progress: 0,
+            piece_count,
         })
     }
 
@@ -104,6 +109,7 @@ impl Position {
         };
         next.squares[dest as usize] = placed;
         next.side = self.side.flip();
+        next.piece_count = self.piece_count.saturating_sub(mv.caps_len);
         next.no_progress = if mv.caps_len > 0 || mv.promotes {
             0
         } else {

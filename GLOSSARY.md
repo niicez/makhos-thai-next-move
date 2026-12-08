@@ -33,5 +33,9 @@ The player whose turn it is in the position being calculated.
 _Avoid_: Active player, turn side
 
 **Best move**:
-The move the calculator recommends for the selected side to move.
+The move the calculator recommends from the deepest fully completed search iteration; it is not a claim of game-theoretic optimality unless the result is proven.
 _Avoid_: Next move, optimal move
+
+**Proven result**:
+A win, draw, or loss established by a completed search to terminal positions or by an endgame tablebase probe.
+_Avoid_: Solved, optimal

@@ -10,10 +10,14 @@ pub mod eval;
 pub mod movegen;
 pub mod position;
 pub mod search;
+pub mod tablebase;
 pub mod types;
 pub mod zobrist;
 
 pub use movegen::{legal_moves, perft};
 pub use position::Position;
-pub use search::{best_move, DrawReason, Limits, SearchResult, SearchStatus, WIN};
+pub use search::{
+    best_move, DrawReason, Limits, SearchResult, SearchSource, SearchStatus, WIN,
+};
+pub use tablebase::{Tablebase, TbValue, Wdl};
 pub use types::{cell_index, Move, Side};

@@ -3,6 +3,7 @@ name = "makhos-server"
 version = "0.1.0"
 edition = "2021"
 description = "Local web service for the Makhos Thai best-move calculator"
+default-run = "makhos-server"
 
 [dependencies]
 makhos-engine = { path = "../engine" }

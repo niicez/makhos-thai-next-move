@@ -104,8 +104,7 @@
           sideToMove: entry.side === 1 ? 'light' : 'dark'
         };
       }),
-      noProgress: ui.noProgress,
-      timeMs: Number($('budget').value) || 1000
+      noProgress: ui.noProgress
     };
   }
 
@@ -630,9 +629,8 @@
       return;
     }
     if (ui.calculating) {
-      const seconds = (Number($('budget').value) || 1000) / 1000;
       el.className = 'result busy';
-      el.textContent = 'Calculating… (search stops at ' + seconds + ' s)';
+      el.textContent = 'Calculating…';
       return;
     }
     if (ui.gameOver) {
@@ -649,21 +647,26 @@
     const r = ui.suggestion;
     let scoreText;
     if (r.scoreType === 'win') {
-      scoreText = 'forced win' + (r.mateIn ? ' in about ' + r.mateIn + ' move' + (r.mateIn === 1 ? '' : 's') : '');
+      scoreText = 'proven win' + (r.mateIn ? ' in about ' + r.mateIn + ' move' + (r.mateIn === 1 ? '' : 's') : '');
     } else if (r.scoreType === 'loss') {
-      scoreText = 'forced loss' + (r.mateIn ? ' in about ' + r.mateIn + ' move' + (r.mateIn === 1 ? '' : 's') : '');
+      scoreText = 'proven loss' + (r.mateIn ? ' in about ' + r.mateIn + ' move' + (r.mateIn === 1 ? '' : 's') : '');
     } else if (r.scoreType === 'draw') {
-      scoreText = 'draw';
+      scoreText = 'proven draw';
     } else {
       scoreText = 'heuristic score ' + (r.score / 100).toFixed(2) + ' for ' + sideName(ui.side);
     }
+
+    const provenance = r.source === 'tablebase'
+      ? 'tablebase (proven)'
+      : (r.proven ? 'search (proven)' : 'heuristic best (not solved)');
+    const depthText = r.source === 'tablebase' ? 'tablebase' : 'depth ' + r.depth;
 
     el.className = 'result has';
     el.innerHTML =
       '<div class="best-move"><span class="tag">Best move for ' + sideName(ui.side) + '</span>' +
       '<strong>' + escapeHtml(moveText(r.bestMove)) + '</strong></div>' +
-      '<div class="stats">depth ' + r.depth + ' · ' + Number(r.nodes).toLocaleString() + ' nodes · ' +
-      r.timeMs + ' ms · ' + escapeHtml(scoreText) + '</div>';
+      '<div class="stats">' + escapeHtml(depthText) + ' · ' + Number(r.nodes).toLocaleString() + ' nodes · ' +
+      escapeHtml(provenance) + ' · ' + escapeHtml(scoreText) + '</div>';
   }
 
   function positionWarning(board) {

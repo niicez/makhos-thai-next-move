@@ -1,6 +1,9 @@
 mod api;
 
+use std::sync::Arc;
+
 use clap::Parser;
+use makhos_engine::Tablebase;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
@@ -17,6 +20,10 @@ struct Args {
     /// Port to listen on.
     #[arg(long, default_value_t = 8787)]
     port: u16,
+
+    /// Directory containing generated 3–4 piece DTM tablebases.
+    #[arg(long, default_value = "data/tablebases")]
+    tablebase_dir: String,
 }
 
 #[tokio::main]
@@ -32,10 +39,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     let local = listener.local_addr()?;
 
+    let tablebase_exists = std::path::Path::new(&args.tablebase_dir).exists();
+    let tablebase = Arc::new(Tablebase::open(args.tablebase_dir.clone()));
+
     println!("Makhos Thai calculator: http://{local}");
+    println!(
+        "Tablebases: {} ({})",
+        args.tablebase_dir,
+        if tablebase_exists {
+            "loaded lazily"
+        } else {
+            "not generated yet"
+        }
+    );
     println!("Press Ctrl+C to stop.");
 
-    axum::serve(listener, api::router())
+    axum::serve(listener, api::router(tablebase))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
 

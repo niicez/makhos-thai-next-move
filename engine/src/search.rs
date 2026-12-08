@@ -1,12 +1,13 @@
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use crate::eval::evaluate;
 use crate::movegen::{legal_moves, MoveList};
 use crate::position::Position;
+use crate::tablebase::{probe_with_progress, score_from_value, Tablebase, TbValue, Wdl};
 use crate::types::*;
 
 pub const WIN: i32 = 1_000_000;
+pub const DEFAULT_MAX_NODES: u64 = 100_000_000;
 const INF: i32 = WIN + 100;
 const WIN_THRESHOLD: i32 = WIN - 100_000;
 const MAX_QDEPTH: u32 = 24;
@@ -18,14 +19,16 @@ const TT_UPPER: u8 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    pub time_ms: u64,
+    /// Hard node budget. Iterative deepening stops after this many searched nodes.
+    pub max_nodes: u64,
+    /// Internal safety cap; the node budget is the real stopping rule.
     pub max_depth: u32,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            time_ms: 1000,
+            max_nodes: DEFAULT_MAX_NODES,
             max_depth: 64,
         }
     }
@@ -44,6 +47,12 @@ pub enum SearchStatus {
     GameOver,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchSource {
+    Tablebase,
+    Search,
+}
+
 #[derive(Clone, Debug)]
 pub struct SearchResult {
     pub status: SearchStatus,
@@ -51,7 +60,11 @@ pub struct SearchResult {
     pub score: i32,
     pub depth: u32,
     pub nodes: u64,
-    pub time_ms: u64,
+    pub source: SearchSource,
+    /// True only when the result is game-theoretically proven (tablebase or
+    /// a proven win/loss found by search). Heuristic and rule-based draws are
+    /// not proven.
+    pub proven: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -98,17 +111,22 @@ fn order_moves(moves: &mut MoveList, tt_best_key: u64) {
         .sort_unstable_by(|a, b| rank(b, tt_best_key).cmp(&rank(a, tt_best_key)));
 }
 
-struct Searcher {
+struct Searcher<'a> {
     tt: Vec<Entry>,
     repetition: HashMap<u64, u8>,
     nodes: u64,
-    start: Instant,
-    budget: Duration,
-    timed_out: bool,
+    max_nodes: u64,
+    out_of_nodes: bool,
+    tablebase: Option<&'a Tablebase>,
 }
 
-impl Searcher {
-    fn new(previous_keys: &[u64], current_key: u64, budget: Duration) -> Self {
+impl<'a> Searcher<'a> {
+    fn new(
+        previous_keys: &[u64],
+        current_key: u64,
+        max_nodes: u64,
+        tablebase: Option<&'a Tablebase>,
+    ) -> Self {
         let mut repetition = HashMap::new();
         for &key in previous_keys {
             let count = repetition.entry(key).or_insert(0u8);
@@ -121,9 +139,9 @@ impl Searcher {
             tt: vec![Entry::default(); TT_SIZE],
             repetition,
             nodes: 0,
-            start: Instant::now(),
-            budget,
-            timed_out: false,
+            max_nodes,
+            out_of_nodes: false,
+            tablebase,
         }
     }
 
@@ -145,10 +163,16 @@ impl Searcher {
         *self.repetition.get(&key).unwrap_or(&0)
     }
 
-    fn check_time(&mut self) {
-        if self.start.elapsed() >= self.budget {
-            self.timed_out = true;
+    fn spend_node(&mut self) -> bool {
+        if self.out_of_nodes {
+            return false;
         }
+        self.nodes += 1;
+        if self.nodes >= self.max_nodes {
+            self.out_of_nodes = true;
+            return false;
+        }
+        true
     }
 
     fn tt_probe(&self, key: u64) -> Option<Entry> {
@@ -184,17 +208,8 @@ impl Searcher {
         beta: i32,
         ply: i32,
     ) -> i32 {
-        self.nodes += 1;
-        if self.nodes & 2047 == 0 {
-            self.check_time();
-        }
-        if self.timed_out {
+        if !self.spend_node() {
             return 0;
-        }
-
-        let mut moves = legal_moves(position);
-        if moves.is_empty() {
-            return -WIN + ply;
         }
 
         let key = position.key();
@@ -203,6 +218,20 @@ impl Searcher {
         }
         if self.repetition_count(key) >= 3 {
             return 0;
+        }
+
+        if position.piece_count <= 4 {
+            if let Some(tablebase) = self.tablebase {
+                if let Some(raw) = tablebase.probe(position) {
+                    let value = probe_with_progress(raw, position.no_progress);
+                    return score_from_value(value, ply, WIN);
+                }
+            }
+        }
+
+        let mut moves = legal_moves(position);
+        if moves.is_empty() {
+            return -WIN + ply;
         }
 
         if depth == 0 {
@@ -240,7 +269,9 @@ impl Searcher {
                 -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1)
             } else {
                 let probe = -self.negamax(&child, depth - 1, -alpha - 1, -alpha, ply + 1);
-                if probe > alpha && probe < beta {
+                if self.out_of_nodes {
+                    0
+                } else if probe > alpha && probe < beta {
                     -self.negamax(&child, depth - 1, -beta, -alpha, ply + 1)
                 } else {
                     probe
@@ -248,7 +279,7 @@ impl Searcher {
             };
 
             self.pop(child_key);
-            if self.timed_out {
+            if self.out_of_nodes {
                 return 0;
             }
 
@@ -284,17 +315,8 @@ impl Searcher {
         ply: i32,
         qdepth: u32,
     ) -> i32 {
-        self.nodes += 1;
-        if self.nodes & 2047 == 0 {
-            self.check_time();
-        }
-        if self.timed_out {
+        if !self.spend_node() {
             return 0;
-        }
-
-        let mut moves = legal_moves(position);
-        if moves.is_empty() {
-            return -WIN + ply;
         }
 
         let key = position.key();
@@ -303,6 +325,20 @@ impl Searcher {
         }
         if self.repetition_count(key) >= 3 {
             return 0;
+        }
+
+        if position.piece_count <= 4 {
+            if let Some(tablebase) = self.tablebase {
+                if let Some(raw) = tablebase.probe(position) {
+                    let value = probe_with_progress(raw, position.no_progress);
+                    return score_from_value(value, ply, WIN);
+                }
+            }
+        }
+
+        let mut moves = legal_moves(position);
+        if moves.is_empty() {
+            return -WIN + ply;
         }
 
         // With compulsory captures, a position is quiet iff no capture exists.
@@ -319,7 +355,7 @@ impl Searcher {
             self.push(child_key);
             let score = -self.quiescence(&child, -beta, -alpha, ply + 1, qdepth - 1);
             self.pop(child_key);
-            if self.timed_out {
+            if self.out_of_nodes {
                 return 0;
             }
             if score > best {
@@ -337,12 +373,78 @@ impl Searcher {
     }
 }
 
-pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> SearchResult {
-    let start = Instant::now();
-    let budget = Duration::from_millis(limits.time_ms.max(1));
-    let current_key = position.key();
-    let mut searcher = Searcher::new(previous_keys, current_key, budget);
+fn tablebase_root(
+    position: &Position,
+    moves: &MoveList,
+    tablebase: &Tablebase,
+) -> Option<SearchResult> {
+    tablebase.probe(position)?;
 
+    let mut win: Option<(Move, u16)> = None;
+    let mut draw: Option<Move> = None;
+    let mut loss: Option<(Move, u16)> = None;
+
+    for &mv in moves.iter() {
+        let child = position.apply(&mv);
+        let (light, dark) = child.piece_counts();
+        let raw = if light == 0 || dark == 0 {
+            TbValue {
+                wdl: Wdl::Loss,
+                plies: 0,
+            }
+        } else {
+            tablebase.probe(&child)?
+        };
+        let value = probe_with_progress(raw, child.no_progress);
+
+        match value.wdl {
+            Wdl::Loss => {
+                let plies = value.plies.saturating_add(1);
+                if win.map_or(true, |(_, best)| plies < best) {
+                    win = Some((mv, plies));
+                }
+            }
+            Wdl::Draw => {
+                if draw.is_none() {
+                    draw = Some(mv);
+                }
+            }
+            Wdl::Win => {
+                let plies = value.plies.saturating_add(1);
+                if loss.map_or(true, |(_, best)| plies > best) {
+                    loss = Some((mv, plies));
+                }
+            }
+        }
+    }
+
+    let (best, score) = if let Some((mv, plies)) = win {
+        (mv, WIN - plies as i32)
+    } else if let Some(mv) = draw {
+        (mv, 0)
+    } else if let Some((mv, plies)) = loss {
+        (mv, -WIN + plies as i32)
+    } else {
+        return None;
+    };
+
+    Some(SearchResult {
+        status: SearchStatus::Ok,
+        best: Some(best),
+        score,
+        depth: 0,
+        nodes: 0,
+        source: SearchSource::Tablebase,
+        proven: true,
+    })
+}
+
+pub fn best_move(
+    position: &Position,
+    previous_keys: &[u64],
+    limits: Limits,
+    tablebase: Option<&Tablebase>,
+) -> SearchResult {
     let mut moves = legal_moves(position);
     if moves.is_empty() {
         return SearchResult {
@@ -351,7 +453,8 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
             score: -WIN,
             depth: 0,
             nodes: 0,
-            time_ms: 0,
+            source: SearchSource::Search,
+            proven: false,
         };
     }
     if position.no_progress >= NO_PROGRESS_LIMIT {
@@ -361,20 +464,34 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
             score: 0,
             depth: 0,
             nodes: 0,
-            time_ms: 0,
+            source: SearchSource::Search,
+            proven: false,
         };
     }
-    if searcher.repetition_count(current_key) >= 3 {
+
+    let current_key = position.key();
+    let occurrences = previous_keys.iter().filter(|&&key| key == current_key).count() + 1;
+    if occurrences >= 3 {
         return SearchResult {
             status: SearchStatus::Draw(DrawReason::Threefold),
             best: None,
             score: 0,
             depth: 0,
             nodes: 0,
-            time_ms: 0,
+            source: SearchSource::Search,
+            proven: false,
         };
     }
 
+    if position.piece_count <= 4 {
+        if let Some(tablebase) = tablebase {
+            if let Some(result) = tablebase_root(position, &moves, tablebase) {
+                return result;
+            }
+        }
+    }
+
+    let mut searcher = Searcher::new(previous_keys, current_key, limits.max_nodes, tablebase);
     order_moves(&mut moves, 0);
 
     let mut best = moves[0];
@@ -382,6 +499,10 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
     let mut depth_done = 0;
 
     for depth in 1..=limits.max_depth.max(1) {
+        if searcher.out_of_nodes {
+            break;
+        }
+
         let mut alpha = -INF;
         let mut iter_best: Option<Move> = None;
         let mut iter_score = -INF;
@@ -394,7 +515,7 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
             let score = -searcher.negamax(&child, depth - 1, -INF, -alpha, 1);
             searcher.pop(child_key);
 
-            if searcher.timed_out {
+            if searcher.out_of_nodes {
                 completed = false;
                 break;
             }
@@ -421,10 +542,8 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
             moves.as_mut_slice().swap(0, index);
         }
 
+        // A proven win/loss cannot be improved by searching deeper.
         if best_score.abs() > WIN_THRESHOLD {
-            break;
-        }
-        if start.elapsed() >= budget {
             break;
         }
     }
@@ -435,6 +554,7 @@ pub fn best_move(position: &Position, previous_keys: &[u64], limits: Limits) -> 
         score: best_score,
         depth: depth_done,
         nodes: searcher.nodes,
-        time_ms: start.elapsed().as_millis() as u64,
+        source: SearchSource::Search,
+        proven: best_score.abs() > WIN_THRESHOLD,
     }
 }

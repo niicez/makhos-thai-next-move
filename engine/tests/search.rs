@@ -18,9 +18,10 @@ fn finds_forced_triple_capture() {
         &position,
         &[],
         Limits {
-            time_ms: 500,
+            max_nodes: 500_000,
             max_depth: 8,
         },
+        None,
     );
 
     assert_eq!(result.status, SearchStatus::Ok);
@@ -33,19 +34,23 @@ fn finds_forced_triple_capture() {
 #[test]
 fn start_position_searches_within_budget() {
     let position = Position::start();
-    let started = std::time::Instant::now();
     let result = best_move(
         &position,
         &[],
         Limits {
-            time_ms: 300,
+            max_nodes: 2_000_000,
             max_depth: 64,
         },
+        None,
     );
 
     assert_eq!(result.status, SearchStatus::Ok);
     assert!(result.best.is_some());
-    assert!(started.elapsed().as_millis() < 5_000);
+    assert!(
+        result.nodes <= 2_000_000,
+        "node budget exceeded: {}",
+        result.nodes
+    );
 }
 
 #[test]
@@ -56,9 +61,10 @@ fn no_progress_is_a_draw() {
         &position,
         &[],
         Limits {
-            time_ms: 200,
+            max_nodes: 200_000,
             max_depth: 8,
         },
+        None,
     );
     assert_eq!(
         result.status,
@@ -74,9 +80,10 @@ fn threefold_is_a_draw() {
         &position,
         &[key, key],
         Limits {
-            time_ms: 200,
+            max_nodes: 200_000,
             max_depth: 8,
         },
+        None,
     );
     assert_eq!(result.status, SearchStatus::Draw(DrawReason::Threefold));
 }
@@ -89,9 +96,10 @@ fn no_legal_moves_is_game_over() {
         &position,
         &[],
         Limits {
-            time_ms: 200,
+            max_nodes: 200_000,
             max_depth: 8,
         },
+        None,
     );
     assert_eq!(result.status, SearchStatus::GameOver);
 }

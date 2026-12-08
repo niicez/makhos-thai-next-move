@@ -1,5 +1,7 @@
+use std::sync::Arc;
+
 use axum::{
-    extract::Json,
+    extract::{Json, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -7,15 +9,20 @@ use axum::{
 };
 use makhos_engine::{
     best_move as engine_best_move, legal_moves as engine_legal_moves, cell_index, DrawReason,
-    Limits, Position, SearchStatus, Side, WIN,
+    Limits, Position, SearchSource, SearchStatus, Side, Tablebase, WIN,
 };
 use serde::{Deserialize, Serialize};
 
-const DEFAULT_TIME_MS: u64 = 1000;
-const MAX_TIME_MS: u64 = 10_000;
-const MIN_TIME_MS: u64 = 50;
+const DEFAULT_MAX_NODES: u64 = 100_000_000;
+const MIN_MAX_NODES: u64 = 10_000;
+const MAX_MAX_NODES: u64 = 1_000_000_000;
 
-pub fn router() -> Router {
+#[derive(Clone)]
+pub struct AppState {
+    pub tablebase: Arc<Tablebase>,
+}
+
+pub fn router(tablebase: Arc<Tablebase>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/styles.css", get(styles))
@@ -23,6 +30,7 @@ pub fn router() -> Router {
         .route("/api/v1/health", get(health))
         .route("/api/v1/legal-moves", post(legal_moves))
         .route("/api/v1/best-move", post(best_move))
+        .with_state(AppState { tablebase })
 }
 
 async fn index() -> impl IntoResponse {
@@ -104,14 +112,10 @@ struct BestMoveRequest {
     history: Vec<HistoryPosition>,
     #[serde(default)]
     no_progress: u16,
-    #[serde(default = "default_time_ms")]
-    time_ms: u64,
+    #[serde(default)]
+    max_nodes: Option<u64>,
     #[serde(default)]
     depth: Option<u32>,
-}
-
-fn default_time_ms() -> u64 {
-    DEFAULT_TIME_MS
 }
 
 #[derive(Serialize)]
@@ -145,7 +149,9 @@ struct BestMoveResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     nodes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    time_ms: Option<u64>,
+    source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proven: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
 }
@@ -186,6 +192,7 @@ async fn legal_moves(Json(request): Json<PositionRequest>) -> Result<Json<LegalM
 }
 
 async fn best_move(
+    State(state): State<AppState>,
     Json(request): Json<BestMoveRequest>,
 ) -> Result<Json<BestMoveResponse>, ApiError> {
     let mut position = parse_position(&request.board, &request.side_to_move)?;
@@ -197,18 +204,23 @@ async fn best_move(
         previous_keys.push(history_position.key());
     }
 
-    let time_ms = if request.time_ms == 0 {
-        DEFAULT_TIME_MS
-    } else {
-        request.time_ms.clamp(MIN_TIME_MS, MAX_TIME_MS)
-    };
+    let max_nodes = request
+        .max_nodes
+        .unwrap_or(DEFAULT_MAX_NODES)
+        .clamp(MIN_MAX_NODES, MAX_MAX_NODES);
     let limits = Limits {
-        time_ms,
+        max_nodes,
         max_depth: request.depth.unwrap_or(64).clamp(1, 64),
     };
 
+    let tablebase = state.tablebase.clone();
     let result = tokio::task::spawn_blocking(move || {
-        engine_best_move(&position, &previous_keys, limits)
+        engine_best_move(
+            &position,
+            &previous_keys,
+            limits,
+            Some(tablebase.as_ref()),
+        )
     })
     .await
     .map_err(|error| ApiError {
@@ -219,7 +231,11 @@ async fn best_move(
     match result.status {
         SearchStatus::Ok => {
             let best = result.best.expect("engine returned ok without a move");
-            let (score_type, mate_in) = if result.score > WIN - 100_000 {
+            let (score_type, mate_in) = if result.source == SearchSource::Tablebase
+                && result.score == 0
+            {
+                ("draw", None)
+            } else if result.score > WIN - 100_000 {
                 (
                     "win",
                     Some(((WIN - result.score + 1) / 2).max(1) as u32),
@@ -232,6 +248,10 @@ async fn best_move(
             } else {
                 ("cp", None)
             };
+            let source = match result.source {
+                SearchSource::Tablebase => "tablebase",
+                SearchSource::Search => "search",
+            };
 
             Ok(Json(BestMoveResponse {
                 status: "ok",
@@ -241,7 +261,8 @@ async fn best_move(
                 mate_in,
                 depth: Some(result.depth),
                 nodes: Some(result.nodes),
-                time_ms: Some(result.time_ms),
+                source: Some(source),
+                proven: Some(result.proven),
                 reason: None,
             }))
         }
@@ -258,7 +279,8 @@ async fn best_move(
                 mate_in: None,
                 depth: Some(result.depth),
                 nodes: Some(result.nodes),
-                time_ms: Some(result.time_ms),
+                source: Some("search"),
+                proven: Some(false),
                 reason: Some(reason.to_string()),
             }))
         }
@@ -270,7 +292,8 @@ async fn best_move(
             mate_in: None,
             depth: Some(result.depth),
             nodes: Some(result.nodes),
-            time_ms: Some(result.time_ms),
+            source: Some("search"),
+            proven: Some(false),
             reason: Some("no legal moves".to_string()),
         })),
     }

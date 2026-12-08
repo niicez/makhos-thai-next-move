@@ -14,3 +14,20 @@ fn start_position_perft_matches_published_counts() {
         );
     }
 }
+
+#[test]
+#[ignore = "slow; run with: cargo test --release -p makhos-engine --test perft -- --ignored"]
+fn deep_perft_matches_published_counts() {
+    let position = Position::start();
+    let expected = [
+        (7u32, 1_820_189u64),
+        (8, 14_533_014),
+        (9, 114_530_830),
+    ];
+
+    for (depth, expected_nodes) in expected {
+        let nodes = perft(&position, depth);
+        assert_eq!(nodes, expected_nodes, "perft({depth}) mismatch");
+        eprintln!("perft({depth}) = {nodes}");
+    }
+}
