@@ -1,2 +1,18 @@
+# Rust build output
 /target
+
+# Generated tablebases (regenerate with makhos-tablegen)
 /data/tablebases/
+
+# Local scratch artifacts: browser profiles, downloads, screenshots, recon output
+/.scratch/chrome-profile*/
+/.scratch/downloads/
+/.scratch/research-ux/
+/.scratch/unity-recon*/
+/.scratch/*.png
+/.scratch/*.txt
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
