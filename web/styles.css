@@ -212,7 +212,7 @@ main {
   color: var(--ink);
 }
 .side-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
-.auto-move-row {
+.option-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -222,7 +222,8 @@ main {
   cursor: pointer;
   user-select: none;
 }
-.auto-move-row input {
+.option-row + .option-row { margin-top: 6px; }
+.option-row input {
   width: 16px;
   height: 16px;
   accent-color: var(--accent);

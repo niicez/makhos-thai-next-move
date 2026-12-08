@@ -66,20 +66,25 @@
       <button type="button" class="side-btn" id="turnDark">Dark to move (you)</button>
     </div>
 
-    <label class="auto-move-row" title="Auto-move plays the calculated best move for Dark on your turn; it waits while you set up or edit the position.">
+    <label class="option-row" title="Automatically calculate for Dark after each position change.">
+      <input type="checkbox" id="autoCalcToggle">
+      <span>Auto-calculate for Dark (you)</span>
+    </label>
+    <label class="option-row" title="Auto-move plays the calculated best move for Dark on your turn; it waits while you set up or edit the position.">
       <input type="checkbox" id="autoMoveToggle">
       <span>Auto-move — play the best move for Dark (you)</span>
     </label>
 
     <div class="controls">
       <button type="button" class="btn primary" id="calculateBtn">Calculate best move</button>
+      <button type="button" class="btn" id="cancelBtn" disabled>Cancel calculation</button>
       <button type="button" class="btn" id="nextBtn" disabled>Next</button>
       <button type="button" class="btn" id="undoBtn" disabled>Undo</button>
       <button type="button" class="btn" id="resetBtn">Reset start</button>
       <button type="button" class="btn" id="clearBtn">Clear board</button>
     </div>
 
-    <p class="hint">You are always Dark (black); the board is fixed with your side at the bottom. The dark squares are numbered 1–32 from the bottom row right-to-left, then row by row upward. Auto-calculation runs for Dark after each position change; on Light's turn it pauses. The last Dark move stays highlighted until Light moves. Search budget: 50,000,000 nodes (about 3 seconds with 8 search threads on this machine); no wall-clock limit. The result comes from the deepest fully completed iteration.</p>
+    <p class="hint">You are always Dark (black); the board is fixed with your side at the bottom. The dark squares are numbered 1–32 from the bottom row right-to-left, then row by row upward. When auto-calculation is on, it runs for Dark after each position change; on Light's turn it pauses. Cancel stops waiting for a running calculation. The last Dark move stays highlighted until Light moves. Search budget: 50,000,000 nodes (about 3 seconds with 8 search threads on this machine); no wall-clock limit. The result comes from the deepest fully completed iteration.</p>
   </section>
 
   <aside class="panel">

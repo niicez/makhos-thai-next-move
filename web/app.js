@@ -5,6 +5,7 @@
   const TOOL_PIECES = { lm: 1, lk: 2, dm: -1, dk: -2, erase: 0 };
   const PLAYER_SIDE = -1; // Dark (black)
   const AUTO_MOVE_KEY = 'makhos.autoMove';
+  const AUTO_CALC_KEY = 'makhos.autoCalc';
   const AUTO_CALC_DELAY_MS = 400;
   const AUTO_APPLY_DELAY_MS = 800;
 
@@ -35,18 +36,18 @@
     return side === PLAYER_SIDE ? 'Dark (you)' : 'Light (opponent)';
   }
 
-  function loadAutoMove() {
+  function loadStoredBoolean(key, fallback) {
     try {
-      const stored = localStorage.getItem(AUTO_MOVE_KEY);
-      return stored === null ? true : stored === 'true';
+      const stored = localStorage.getItem(key);
+      return stored === null ? fallback : stored === 'true';
     } catch (err) {
-      return true;
+      return fallback;
     }
   }
 
-  function saveAutoMove(value) {
+  function saveStoredBoolean(key, value) {
     try {
-      localStorage.setItem(AUTO_MOVE_KEY, String(value));
+      localStorage.setItem(key, String(value));
     } catch (err) {
       /* storage unavailable */
     }
@@ -125,8 +126,10 @@
     chooser: null,
     tool: 'select',
     calculating: false,
+    calcAuto: false,
     gameOver: null,
-    autoMove: loadAutoMove(),
+    autoCalc: loadStoredBoolean(AUTO_CALC_KEY, true),
+    autoMove: loadStoredBoolean(AUTO_MOVE_KEY, true),
     autoApplyArmed: true, // a fresh page load counts as an auto-move trigger
     pendingAutoApply: false,
     moveHighlight: null,
@@ -136,6 +139,7 @@
   let activeScenario = -1;
   let scenarioStep = 0;
   let syncToken = 0;
+  let activeCalcController = null;
   let calcRequestId = 0;
   let autoCalcTimer = null;
   let autoApplyTimer = null;
@@ -165,11 +169,12 @@
     };
   }
 
-  async function postJson(path, body) {
+  async function postJson(path, body, signal) {
     const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: signal
     });
     if (!response.ok) {
       let message = response.status + ' ' + response.statusText;
@@ -185,7 +190,7 @@
   }
 
   function canAutoCalculate() {
-    return !ui.offline && !ui.syncing && !ui.gameOver && ui.side === PLAYER_SIDE;
+    return ui.autoCalc && !ui.offline && !ui.syncing && !ui.gameOver && ui.side === PLAYER_SIDE;
   }
 
   function cancelAutoCalc() {
@@ -239,7 +244,12 @@
   async function syncLegalMoves() {
     const token = ++syncToken;
     calcRequestId += 1; // invalidate calculations for the previous position
+    if (activeCalcController) {
+      activeCalcController.abort();
+      activeCalcController = null;
+    }
     ui.calculating = false;
+    ui.calcAuto = false;
     cancelAutoCalc();
     cancelPendingAutoApply();
     ui.syncing = true;
@@ -465,11 +475,18 @@
 
     cancelAutoCalc();
     cancelPendingAutoApply();
+    if (activeCalcController) {
+      activeCalcController.abort();
+      activeCalcController = null;
+    }
 
     if (!opts.auto) ui.autoApplyArmed = ui.side === PLAYER_SIDE;
 
     const requestId = ++calcRequestId;
+    const controller = new AbortController();
+    activeCalcController = controller;
     ui.calculating = true;
+    ui.calcAuto = !!opts.auto;
     ui.suggestion = null;
     if (!opts.auto) {
       ui.selection = null;
@@ -480,7 +497,8 @@
     render();
 
     try {
-      const data = await postJson(API_BASE + '/best-move', bestMoveBody());
+      const data = await postJson(API_BASE + '/best-move', bestMoveBody(), controller.signal);
+      if (activeCalcController === controller) activeCalcController = null;
       if (requestId !== calcRequestId) return; // superseded by a newer position or request
       ui.calculating = false;
       ui.offline = false;
@@ -504,7 +522,9 @@
 
       scheduleAutoApply(data);
     } catch (error) {
+      if (activeCalcController === controller) activeCalcController = null;
       if (requestId !== calcRequestId) return;
+      if (error && error.name === 'AbortError') return;
       ui.calculating = false;
       ui.offline = true;
       ui.suggestion = null;
@@ -512,6 +532,25 @@
       ui.lastAction = 'Calculate: failed';
     }
 
+    render();
+  }
+
+  function cancelCalculate() {
+    const wasCalculating = ui.calculating;
+    if (!wasCalculating && !ui.pendingAutoApply) return;
+
+    calcRequestId += 1;
+    if (activeCalcController) {
+      activeCalcController.abort();
+      activeCalcController = null;
+    }
+    cancelAutoCalc();
+    cancelPendingAutoApply();
+    ui.calculating = false;
+    ui.calcAuto = false;
+    ui.autoApplyArmed = false;
+    ui.suggestion = null;
+    ui.lastAction = wasCalculating ? 'Calculation cancelled.' : 'Auto-move cancelled.';
     render();
   }
 
@@ -838,9 +877,13 @@
     }
     if (!ui.suggestion) {
       el.className = 'result idle';
-      el.textContent = ui.side === PLAYER_SIDE
-        ? 'No suggestion yet. Auto-calculation runs after each change; press Calculate to re-run.'
-        : 'Opponent to move — mirror their move on the tool board. Auto-calculation is paused; Calculate gives a prediction.';
+      if (ui.side !== PLAYER_SIDE) {
+        el.textContent = 'Opponent to move — mirror their move on the tool board. Auto-calculation is paused; Calculate gives a prediction.';
+      } else if (!ui.autoCalc) {
+        el.textContent = 'Auto-calculation is off. Set up the position and press Calculate.';
+      } else {
+        el.textContent = 'No suggestion yet. Auto-calculation runs after each change; press Calculate to re-run.';
+      }
       return;
     }
 
@@ -950,6 +993,7 @@
       ['Dark pieces', dark + ' (' + darkKings + ' king' + (darkKings === 1 ? '' : 's') + ')'],
       ['Move number', String(ui.ply)],
       ['Applied moves on tool', String(ui.history.length)],
+      ['Auto-calculate', ui.autoCalc ? 'on' : 'off'],
       ['Auto-move', ui.autoMove ? 'on — best move, your turn' : 'off'],
       ['Engine', engine],
       ['Last action', ui.lastAction]
@@ -970,7 +1014,9 @@
 
     $('nextBtn').disabled = !ui.suggestion || ui.calculating;
     $('undoBtn').disabled = ui.history.length === 0;
+    $('autoCalcToggle').checked = ui.autoCalc;
     $('autoMoveToggle').checked = ui.autoMove;
+    $('cancelBtn').disabled = !(ui.calculating || ui.pendingAutoApply);
 
     const calculateButton = $('calculateBtn');
     calculateButton.disabled = ui.calculating || ui.syncing || ui.offline;
@@ -1136,13 +1182,26 @@
   $('turnLight').addEventListener('click', function () { setSide(1); });
   $('turnDark').addEventListener('click', function () { setSide(PLAYER_SIDE); });
   $('calculateBtn').addEventListener('click', function () { calculate(); });
+  $('cancelBtn').addEventListener('click', cancelCalculate);
   $('nextBtn').addEventListener('click', nextMove);
   $('undoBtn').addEventListener('click', undo);
   $('resetBtn').addEventListener('click', resetStart);
   $('clearBtn').addEventListener('click', clearBoard);
+  $('autoCalcToggle').addEventListener('change', function (event) {
+    ui.autoCalc = event.target.checked;
+    saveStoredBoolean(AUTO_CALC_KEY, ui.autoCalc);
+    if (!ui.autoCalc) {
+      cancelAutoCalc();
+      if (ui.calculating && ui.calcAuto) cancelCalculate();
+    } else if (!ui.calculating && !ui.suggestion) {
+      scheduleAutoCalculate();
+    }
+    ui.lastAction = ui.autoCalc ? 'Auto-calculation enabled.' : 'Auto-calculation disabled.';
+    render();
+  });
   $('autoMoveToggle').addEventListener('change', function (event) {
     ui.autoMove = event.target.checked;
-    saveAutoMove(ui.autoMove);
+    saveStoredBoolean(AUTO_MOVE_KEY, ui.autoMove);
     if (!ui.autoMove) cancelPendingAutoApply();
     ui.lastAction = ui.autoMove
       ? 'Auto-move enabled — plays the calculated best move for Dark.'
