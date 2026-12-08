@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Makhos Thai — Best Next Move (Prototype)</title>
+<style>
+  :root {
+    --bg: #f4f1ea;
+    --panel: #fffdf9;
+    --ink: #1e2328;
+    --muted: #667085;
+    --accent: #0f766e;
+    --accent-soft: #ccfbf1;
+    --line: #e3ddd2;
+    --danger: #b42318;
+    --board-light: #ead7b7;
+    --board-dark: #a1785a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.45;
+  }
+  header {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 28px 20px 6px;
+  }
+  h1 { font-size: clamp(22px, 3vw, 30px); margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0; font-size: 14px; }
+  .prototype-badge {
+    display: inline-block;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+    border-radius: 999px;
+    padding: 1px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    vertical-align: middle;
+    margin-left: 8px;
+  }
+  .question {
+    background: #fff;
+    border-left: 4px solid var(--accent);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin: 14px 0 10px;
+    font-size: 14px;
+  }
+  .rules { font-size: 13px; color: #4b5563; }
+  .rules summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+  .rules ul { margin: 8px 0 0; padding-left: 20px; }
+  .rules li { margin: 3px 0; }
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 14px 20px;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(300px, 0.85fr);
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 860px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  }
+  .panel h2 { margin-bottom: 10px; }
+  .board-wrap { max-width: 520px; margin: 0 auto; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    aspect-ratio: 1 / 1;
+    border: 3px solid #5b4633;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #5b4633;
+    user-select: none;
+  }
+  .cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+  }
+  .cell.light { background: var(--board-light); }
+  .cell.dark { background: var(--board-dark); }
+  .cell.unplayable { opacity: .35; cursor: default; }
+  .cell:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+  .piece {
+    width: 74%;
+    height: 74%;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 2px 3px rgba(0, 0, 0, .35);
+    font-size: min(3.4vw, 19px);
+    line-height: 1;
+    pointer-events: none;
+  }
+  .piece.light-piece {
+    background: radial-gradient(circle at 35% 30%, #fffdf5, #e8d2a6);
+    border: 2px solid #8a6a45;
+    color: #6b4b2a;
+  }
+  .piece.dark-piece {
+    background: radial-gradient(circle at 35% 30%, #4b5563, #111827);
+    border: 2px solid #000;
+    color: #f9fafb;
+  }
+  .piece.king::after { content: "♛"; }
+  .suggest-from { box-shadow: inset 0 0 0 4px var(--accent); }
+  .suggest-land { box-shadow: inset 0 0 0 4px #14b8a6; }
+  .suggest-captured .piece { opacity: .3; }
+  .suggest-captured::after {
+    content: "✕";
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #dc2626;
+    font-weight: 800;
+    font-size: min(5vw, 28px);
+    text-shadow: 0 0 4px #fff;
+    pointer-events: none;
+  }
+  .badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+  .coord {
+    position: absolute;
+    font-size: 9px;
+    font-weight: 600;
+    pointer-events: none;
+    opacity: .55;
+    color: #3b2a1a;
+  }
+  .cell.dark .coord { color: #fff8ee; }
+  .coord.file { bottom: 1px; left: 3px; }
+  .coord.rank { top: 1px; left: 3px; }
+  .palette { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    background: #fff;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 13px;
+    color: var(--ink);
+  }
+  .tool.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+  .tool .dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid #6b7280;
+    display: grid;
+    place-items: center;
+    font-size: 10px;
+    line-height: 1;
+  }
+  .dot.light-dot { background: radial-gradient(circle at 35% 30%, #fffdf5, #e8d2a6); border-color: #8a6a45; color: #6b4b2a; }
+  .dot.dark-dot { background: radial-gradient(circle at 35% 30%, #4b5563, #111827); border-color: #000; color: #f9fafb; }
+  .dot.erase-dot { background: #fff; border-color: #cbd5e1; color: #64748b; font-weight: 700; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .side-toggle { display: flex; gap: 6px; margin-top: 12px; }
+  .side-btn {
+    flex: 1;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    background: #fff;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .side-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .btn {
+    padding: 9px 13px;
+    border: 1px solid #d6cfc2;
+    background: #fff;
+    border-radius: 10px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .btn:hover:not(:disabled) { border-color: #a8a094; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #0d635c; }
+  .btn.ghost { background: transparent; border-style: dashed; font-weight: 500; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .budget-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; flex-wrap: wrap; }
+  .budget-row label { color: var(--muted); font-weight: 600; }
+  .budget-row select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font: inherit; }
+  .result {
+    margin-top: 12px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 14px;
+    border: 1px solid var(--line);
+  }
+  .result.idle { color: var(--muted); background: #faf8f4; }
+  .result.has { background: #ecfdf5; border-color: #99f6e4; }
+  .result.over { background: #fff7ed; border-color: #fed7aa; color: #9a3412; }
+  .result.busy { background: #eef2ff; border-color: #c7d2fe; color: #3730a3; }
+  .best-move { font-size: 16px; margin-bottom: 4px; }
+  .tag {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-right: 6px;
+  }
+  .stats { color: #475569; font-size: 12.5px; }
+  .state { display: grid; gap: 6px; margin-top: 4px; }
+  .state div {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13.5px;
+    border-bottom: 1px dashed var(--line);
+    padding-bottom: 6px;
+  }
+  .state div:last-child { border-bottom: 0; padding-bottom: 0; }
+  .state span { color: var(--muted); }
+  .state strong { text-align: right; }
+  .walkthroughs { max-width: 1080px; margin: 0 auto; padding: 6px 20px 44px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+  .tab {
+    padding: 7px 12px;
+    border: 1px solid var(--line);
+    background: #fff;
+    border-radius: 999px;
+    cursor: pointer;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .scenario {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .scenario-desc { margin: 0 0 4px; font-size: 14px; color: #374151; }
+  .steps { display: grid; gap: 8px; margin: 12px 0; }
+  .step {
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: #fff;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--ink);
+  }
+  .step.done { opacity: .5; text-decoration: line-through; }
+  .step.current { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .step.locked { opacity: .45; cursor: not-allowed; }
+  footer { max-width: 1080px; margin: 0 auto; padding: 0 20px 36px; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Makhos Thai — Best Next Move <span class="prototype-badge">Prototype</span></h1>
+  <p class="sub">Throwaway code that answers one question. Not production. Heuristic engine — weights are placeholders for tuning.</p>
+
+  <div class="question">
+    <strong>Question this prototype answers:</strong> does this workflow feel right — mirror a live game by editing the board by hand, choose the side to move, calculate a best move in under 10 seconds, apply it to the tool board with <em>Next</em>, undo, and re-edit when the real game diverges?
+  </div>
+
+  <details class="rules">
+    <summary>Rules used — confirmed against the 2018 Thai Sports Association rulebook</summary>
+    <ul>
+      <li>8×8 board; play on the <strong>32 dark squares</strong> only. <strong>8 men per side</strong> on the two nearest rows (4 per row).</li>
+      <li><strong>Dark moves first</strong> (Dark sits at the bottom).</li>
+      <li>Men move one square diagonally forward only, and capture forward only: jump an adjacent enemy into the empty square immediately beyond.</li>
+      <li><strong>Captures are compulsory</strong> and chained: the same piece must continue while another capture is available. There is <strong>no maximum-capture rule</strong>.</li>
+      <li><strong>Flying kings</strong> move any distance along the four diagonals. A king capture takes the first enemy on the ray and lands on the square <strong>immediately behind</strong> it.</li>
+      <li>A man reaching the opponent’s last row <strong>promotes and the move ends immediately</strong>, even mid-capture.</li>
+      <li>A side with no legal move <strong>loses</strong> — there is no stalemate draw. Threefold repetition and the 16-own-move draw claim are <em>not enforced</em> in this prototype.</li>
+      <li>Source: <code>docs/research/makhos-thai-best-move-calculator.md</code> (rules §2). Sanity check: the start position has <strong>7 legal moves</strong>, matching makhosfish’s perft(1).</li>
+    </ul>
+  </details>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Board</h2>
+    <div class="board-wrap">
+      <div class="board" id="board" role="grid" aria-label="Makhos Thai board"></div>
+    </div>
+
+    <div class="result idle" id="result" aria-live="polite"></div>
+
+    <div class="palette" id="palette">
+      <button type="button" class="tool active" data-tool="lm" title="Place a Light man">
+        <span class="dot light-dot"></span> Light man
+      </button>
+      <button type="button" class="tool" data-tool="lk" title="Place a Light king">
+        <span class="dot light-dot">♛</span> Light king
+      </button>
+      <button type="button" class="tool" data-tool="dm" title="Place a Dark man">
+        <span class="dot dark-dot"></span> Dark man
+      </button>
+      <button type="button" class="tool" data-tool="dk" title="Place a Dark king">
+        <span class="dot dark-dot">♛</span> Dark king
+      </button>
+      <button type="button" class="tool" data-tool="erase" title="Erase a square">
+        <span class="dot erase-dot">✕</span> Eraser
+      </button>
+    </div>
+    <p class="hint">Tap/click a square to place the selected piece; choose Eraser (or right-click) to clear a square. The board is always editable — resync it by hand whenever the real game diverges.</p>
+
+    <div class="side-toggle" role="group" aria-label="Side to move">
+      <button type="button" class="side-btn active" id="turnLight">Light to move</button>
+      <button type="button" class="side-btn" id="turnDark">Dark to move</button>
+    </div>
+
+    <div class="controls">
+      <button type="button" class="btn primary" id="calculateBtn">Calculate best move</button>
+      <button type="button" class="btn" id="nextBtn" disabled>Next</button>
+      <button type="button" class="btn" id="undoBtn" disabled>Undo</button>
+      <button type="button" class="btn" id="resetBtn">Reset start</button>
+      <button type="button" class="btn" id="clearBtn">Clear board</button>
+      <button type="button" class="btn" id="flipBtn">Flip board</button>
+    </div>
+
+    <div class="budget-row">
+      <label for="budget">Think time</label>
+      <select id="budget">
+        <option value="1000">1 second</option>
+        <option value="3000" selected>3 seconds</option>
+        <option value="7000">7 seconds</option>
+      </select>
+      <span class="hint">Requirement: a move in under 10 seconds.</span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <h2>Current state</h2>
+    <div class="state" id="statePanel"></div>
+    <p class="hint">“Applied moves on tool” counts moves applied with <strong>Next</strong> since the last board edit. Undo only walks those back.</p>
+  </aside>
+</main>
+
+<section class="walkthroughs">
+  <h2>Guided walkthroughs</h2>
+  <p class="sub">Each tab resets the board to a known position. Press the highlighted step to advance.</p>
+  <div class="tabs" id="scenarioTabs"></div>
+  <div class="scenario" id="scenarioBody"></div>
+</section>
+
+<footer>
+  Prototype only — no tests, no persistence, no polish. The page shell is disposable; the pure rules/search module marked in the script is the part worth keeping. Worst cases to probe: forced multi-jumps, promotion mid-capture, a side with no pieces, a side with no legal moves, and re-editing the board after the real opponent deviates.
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============================================================
+     LIFTABLE MODULE START — pure rules + search. No DOM here.
+     Provisional rules pending the Makhos Thai rules research.
+     ============================================================ */
+  const Makhos = (function () {
+    // Confirmed against the 2018 Thai Sports Association rulebook.
+    // See docs/research/makhos-thai-best-move-calculator.md (sections 2 and 3).
+    const RULES = Object.freeze({
+      size: 8,
+      darkSquaresOnly: true,        // play on the 32 dark squares only
+      menCaptureBackward: false,    // men capture forward only
+      flyingKings: true,            // kings slide any distance
+      forcedCapture: true,
+      mustMaximizeCaptures: false,  // no maximum-capture rule
+      promotionEndsMove: true       // a man promotes and the move stops
+    });
+
+    // Placeholder heuristic — tune these later.
+    const HEURISTIC = Object.freeze({
+      manValue: 100,
+      kingValue: 300,
+      advancementPerRow: 4
+    });
+
+    const EMPTY = 0, L_MAN = 1, L_KING = 2, D_MAN = -1, D_KING = -2;
+    const WIN = 1000000;
+    const TIMEOUT = { timeout: true };
+    const ALL_DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+
+    function rowOf(i) { return (i / RULES.size) | 0; }
+    function colOf(i) { return i % RULES.size; }
+    function idxOf(r, c) { return r * RULES.size + c; }
+    function inBounds(r, c) { return r >= 0 && r < RULES.size && c >= 0 && c < RULES.size; }
+    function isPlayable(r, c) { return !RULES.darkSquaresOnly || ((r + c) % 2 === 1); }
+    function sideOf(p) { return p > 0 ? 1 : (p < 0 ? -1 : 0); }
+    function isKing(p) { return Math.abs(p) === 2; }
+    function sideName(s) { return s === 1 ? 'Light' : 'Dark'; }
+    function opponent(s) { return -s; }
+
+    const FILES = 'abcdefgh';
+    function squareName(i) { return FILES[colOf(i)] + (RULES.size - rowOf(i)); }
+    // Dark starts at the bottom (rows 6-7) and moves up; Light starts at the top and moves down.
+    function isPromotionRow(r, side) { return side === 1 ? r === RULES.size - 1 : r === 0; }
+    function forwardDirs(side) { return [[side, -1], [side, 1]]; }
+    function captureDirsForMan(side) { return RULES.menCaptureBackward ? ALL_DIRS : forwardDirs(side); }
+
+    function initialBoard() {
+      const b = new Array(64).fill(EMPTY);
+      // Dark sits at the bottom and moves first: its two nearest rows of dark squares.
+      for (let r = 6; r < 8; r++) for (let c = 0; c < 8; c++) if (isPlayable(r, c)) b[idxOf(r, c)] = D_MAN;
+      // Light sits at the top: its two nearest rows of dark squares.
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 8; c++) if (isPlayable(r, c)) b[idxOf(r, c)] = L_MAN;
+      return b;
+    }
+
+    function pieceCounts(board) {
+      const out = {
+        light: { men: 0, kings: 0, total: 0 },
+        dark: { men: 0, kings: 0, total: 0 }
+      };
+      for (const p of board) {
+        if (!p) continue;
+        const key = p > 0 ? 'light' : 'dark';
+        out[key][isKing(p) ? 'kings' : 'men']++;
+        out[key].total++;
+      }
+      return out;
+    }
+
+    function makeStep(from, to, side, king) {
+      return {
+        path: [{ from: from, to: to, captured: null }],
+        captures: 0,
+        promotes: !king && isPromotionRow(rowOf(to), side)
+      };
+    }
+
+    function stepMoves(board, from, side, king) {
+      const out = [];
+      const r = rowOf(from), c = colOf(from);
+      if (king && RULES.flyingKings) {
+        for (const d of ALL_DIRS) {
+          let rr = r + d[0], cc = c + d[1];
+          while (inBounds(rr, cc) && board[idxOf(rr, cc)] === EMPTY) {
+            out.push(makeStep(from, idxOf(rr, cc), side, true));
+            rr += d[0]; cc += d[1];
+          }
+        }
+      } else {
+        const dirs = king ? ALL_DIRS : forwardDirs(side);
+        for (const d of dirs) {
+          const rr = r + d[0], cc = c + d[1];
+          if (inBounds(rr, cc) && isPlayable(rr, cc) && board[idxOf(rr, cc)] === EMPTY) {
+            out.push(makeStep(from, idxOf(rr, cc), side, king));
+          }
+        }
+      }
+      return out;
+    }
+
+    function captureExtensions(board, from, side, king, capturedSet, origin) {
+      const out = [];
+      const dirs = king ? ALL_DIRS : captureDirsForMan(side);
+      const free = function (i) {
+        return i === origin || board[i] === EMPTY || capturedSet.has(i);
+      };
+
+      if (king && RULES.flyingKings) {
+        for (const d of ALL_DIRS) {
+          let rr = rowOf(from) + d[0], cc = colOf(from) + d[1];
+          while (inBounds(rr, cc) && free(idxOf(rr, cc))) { rr += d[0]; cc += d[1]; }
+          if (!inBounds(rr, cc)) continue;
+          const enemy = idxOf(rr, cc);
+          if (sideOf(board[enemy]) === side) continue;
+          if (capturedSet.has(enemy)) continue;
+          // Thai rule: the king must land on the square immediately behind the captured piece.
+          const lr = rr + d[0], lc = cc + d[1];
+          if (!inBounds(lr, lc) || !free(idxOf(lr, lc))) continue;
+          out.push({ to: idxOf(lr, lc), captured: enemy });
+        }
+      } else {
+        for (const d of dirs) {
+          const er = rowOf(from) + d[0], ec = colOf(from) + d[1];
+          const lr = rowOf(from) + 2 * d[0], lc = colOf(from) + 2 * d[1];
+          if (!inBounds(er, ec) || !inBounds(lr, lc) || !isPlayable(lr, lc)) continue;
+          const enemy = idxOf(er, ec), land = idxOf(lr, lc);
+          if (board[enemy] === EMPTY || sideOf(board[enemy]) === side) continue;
+          if (capturedSet.has(enemy)) continue;
+          if (!free(land)) continue;
+          out.push({ to: land, captured: enemy });
+        }
+      }
+      return out;
+    }
+
+    function captureSequences(board, from, side, king) {
+      const results = [];
+
+      function walk(at, path, capturedSet) {
+        // Thai rule: a man that reaches the last row promotes and the move ends immediately.
+        if (RULES.promotionEndsMove && !king && isPromotionRow(rowOf(at), side)) {
+          results.push({ path: path, captures: capturedSet.size, promotes: true });
+          return;
+        }
+        const nexts = captureExtensions(board, at, side, king, capturedSet, from);
+        if (nexts.length === 0) {
+          results.push({
+            path: path,
+            captures: capturedSet.size,
+            promotes: false
+          });
+          return;
+        }
+        for (const ext of nexts) {
+          const nextCaptured = new Set(capturedSet);
+          nextCaptured.add(ext.captured);
+          walk(ext.to, path.concat([{ from: at, to: ext.to, captured: ext.captured }]), nextCaptured);
+        }
+      }
+
+      const firsts = captureExtensions(board, from, side, king, new Set(), from);
+      for (const ext of firsts) {
+        walk(ext.to, [{ from: from, to: ext.to, captured: ext.captured }], new Set([ext.captured]));
+      }
+      return results;
+    }
+
+    function legalMoves(state) {
+      const board = state.board, side = state.side;
+      const steps = [], captures = [];
+      for (let i = 0; i < 64; i++) {
+        const p = board[i];
+        if (sideOf(p) !== side) continue;
+        const king = isKing(p);
+        const sm = stepMoves(board, i, side, king);
+        for (const m of sm) steps.push(m);
+        const cm = captureSequences(board, i, side, king);
+        for (const m of cm) captures.push(m);
+      }
+      if (captures.length > 0 && RULES.forcedCapture) {
+        if (RULES.mustMaximizeCaptures) {
+          let max = 0;
+          for (const m of captures) if (m.captures > max) max = m.captures;
+          return captures.filter(function (m) { return m.captures === max; });
+        }
+        return captures;
+      }
+      return steps.concat(captures);
+    }
+
+    function applyMove(state, move) {
+      const board = state.board.slice();
+      const from = move.path[0].from;
+      const piece = board[from];
+      for (const step of move.path) {
+        if (step.captured !== null && step.captured !== undefined) board[step.captured] = EMPTY;
+      }
+      board[from] = EMPTY;
+      const to = move.path[move.path.length - 1].to;
+      const side = sideOf(piece);
+      const promoted = !isKing(piece) && isPromotionRow(rowOf(to), side);
+      board[to] = promoted ? side * 2 : piece;
+      const progressed = move.captures > 0 || promoted;
+      return {
+        board: board,
+        side: -state.side,
+        ply: (state.ply || 0) + 1,
+        noProgress: progressed ? 0 : (state.noProgress || 0) + 1
+      };
+    }
+
+    function moveKey(move) {
+      return move.path.map(function (s) { return s.from + '>' + s.to; }).join('|');
+    }
+
+    function orderMoves(moves) {
+      return moves.slice().sort(function (a, b) {
+        return (b.captures - a.captures) ||
+          ((b.promotes ? 1 : 0) - (a.promotes ? 1 : 0)) ||
+          (a.path[0].from - b.path[0].from) ||
+          moveKey(a).localeCompare(moveKey(b));
+      });
+    }
+
+    function moveText(move) {
+      const names = [move.path[0].from].concat(move.path.map(function (s) { return s.to; })).map(squareName);
+      const extras = [];
+      if (move.captures > 0) extras.push(move.captures + ' capture' + (move.captures === 1 ? '' : 's'));
+      if (move.promotes) extras.push('promotes');
+      return names.join(' → ') + (extras.length ? ' (' + extras.join(', ') + ')' : '');
+    }
+
+    function evaluateBoard(board, side) {
+      let score = 0;
+      for (let i = 0; i < 64; i++) {
+        const p = board[i];
+        if (!p) continue;
+        const sd = sideOf(p), king = isKing(p);
+        let v = king ? HEURISTIC.kingValue : HEURISTIC.manValue;
+        if (!king) {
+          const r = rowOf(i);
+          // Advancement toward the promotion row: Light promotes at row 7, Dark at row 0.
+          v += (sd === 1 ? r : (RULES.size - 1 - r)) * HEURISTIC.advancementPerRow;
+        }
+        score += sd * v;
+      }
+      return score * side;
+    }
+
+    function applyTo(board, side, move) {
+      return applyMove({ board: board, side: side, ply: 0, noProgress: 0 }, move);
+    }
+
+    function negamax(board, side, ply, depth, alpha, beta, ctx) {
+      ctx.nodes++;
+      if ((ctx.nodes & 255) === 0 && performance.now() - ctx.start >= ctx.budget) throw TIMEOUT;
+      const moves = legalMoves({ board: board, side: side });
+      if (moves.length === 0) return -WIN + ply;
+      if (depth <= 0) return evaluateBoard(board, side);
+      const ordered = orderMoves(moves);
+      let best = -Infinity;
+      for (const move of ordered) {
+        const next = applyTo(board, side, move);
+        const score = -negamax(next.board, next.side, ply + 1, depth - 1, -beta, -alpha, ctx);
+        if (score > best) best = score;
+        if (best > alpha) alpha = best;
+        if (alpha >= beta) break;
+      }
+      return best;
+    }
+
+    function calculateBestMove(state, budgetMs) {
+      const budget = Math.max(100, budgetMs | 0);
+      const ctx = { start: performance.now(), budget: budget, nodes: 0 };
+      const rootMoves = legalMoves(state);
+      if (rootMoves.length === 0) return { status: 'gameover' };
+
+      let ordered = orderMoves(rootMoves);
+      let best = ordered[0];
+      let bestScore = 0;
+      let depthDone = 0;
+
+      for (let depth = 1; depth <= 24; depth++) {
+        let alpha = -Infinity;
+        let iterBest = null;
+        let iterScore = -Infinity;
+        let complete = true;
+        try {
+          for (const move of ordered) {
+            const next = applyTo(state.board, state.side, move);
+            const score = -negamax(next.board, next.side, 1, depth - 1, -Infinity, -alpha, ctx);
+            if (score > iterScore) {
+              iterScore = score;
+              iterBest = move;
+            }
+            if (score > alpha) alpha = score;
+          }
+        } catch (err) {
+          if (err !== TIMEOUT) throw err;
+          complete = false;
+        }
+        if (!complete) break;
+        best = iterBest;
+        bestScore = iterScore;
+        depthDone = depth;
+        ordered = [best].concat(ordered.filter(function (m) { return m !== best; }));
+        if (Math.abs(bestScore) > WIN - 100000) break;
+        if (performance.now() - ctx.start >= ctx.budget) break;
+      }
+
+      return {
+        status: 'ok',
+        move: best,
+        score: bestScore,
+        depth: depthDone,
+        nodes: ctx.nodes,
+        timeMs: Math.round(performance.now() - ctx.start)
+      };
+    }
+
+    return {
+      RULES: RULES,
+      HEURISTIC: HEURISTIC,
+      EMPTY: EMPTY,
+      L_MAN: L_MAN,
+      L_KING: L_KING,
+      D_MAN: D_MAN,
+      D_KING: D_KING,
+      initialBoard: initialBoard,
+      isPlayable: isPlayable,
+      isKing: isKing,
+      squareName: squareName,
+      sideName: sideName,
+      opponent: opponent,
+      pieceCounts: pieceCounts,
+      legalMoves: legalMoves,
+      applyMove: applyMove,
+      calculateBestMove: calculateBestMove,
+      moveText: moveText
+    };
+  })();
+  /* ============================================================
+     LIFTABLE MODULE END
+     ============================================================ */
+
+  /* ============================================================
+     THROWAWAY PAGE SHELL — DOM only, calls into Makhos.
+     ============================================================ */
+  const $ = function (id) { return document.getElementById(id); };
+
+  const TOOL_PIECES = {
+    lm: Makhos.L_MAN,
+    lk: Makhos.L_KING,
+    dm: Makhos.D_MAN,
+    dk: Makhos.D_KING,
+    erase: Makhos.EMPTY
+  };
+
+  const ui = {
+    board: Makhos.initialBoard(),
+    side: -1,
+    ply: 1,
+    noProgress: 0,
+    history: [],
+    suggestion: null,
+    tool: 'lm',
+    flipped: false,
+    calculating: false,
+    gameOver: null,
+    lastAction: 'Loaded the starting position'
+  };
+
+  let activeScenario = -1;
+  let scenarioStep = 0;
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  /* ---------- board rendering ---------- */
+
+  function renderBoard() {
+    const out = [];
+    for (let dr = 0; dr < 8; dr++) {
+      for (let dc = 0; dc < 8; dc++) {
+        const r = ui.flipped ? 7 - dr : dr;
+        const c = ui.flipped ? 7 - dc : dc;
+        const i = r * 8 + c;
+        const p = ui.board[i];
+
+        let cls = 'cell ' + (((r + c) % 2 === 0) ? 'light' : 'dark');
+        if (!Makhos.isPlayable(r, c)) cls += ' unplayable';
+
+        let badge = '';
+        if (ui.suggestion) {
+          const move = ui.suggestion.move;
+          if (move.path[0].from === i) cls += ' suggest-from';
+          for (let k = 0; k < move.path.length; k++) {
+            const step = move.path[k];
+            if (step.to === i) { cls += ' suggest-land'; badge = String(k + 1); }
+            if (step.captured === i) cls += ' suggest-captured';
+          }
+        }
+
+        let inner = '';
+        if (p) {
+          inner += '<span class="piece ' + (p > 0 ? 'light-piece' : 'dark-piece') +
+                   (Makhos.isKing(p) ? ' king' : '') + '"></span>';
+        }
+        if (dr === 7) inner += '<span class="coord file">' + 'abcdefgh'[c] + '</span>';
+        if (dc === 0) inner += '<span class="coord rank">' + (8 - r) + '</span>';
+        if (badge) inner += '<span class="badge">' + badge + '</span>';
+
+        out.push('<button type="button" class="' + cls + '" data-idx="' + i +
+                 '" aria-label="' + Makhos.squareName(i) + '">' + inner + '</button>');
+      }
+    }
+    $('board').innerHTML = out.join('');
+  }
+
+  /* ---------- result rendering ---------- */
+
+  function renderResult() {
+    const el = $('result');
+
+    if (ui.calculating) {
+      const cap = (Number($('budget').value) || 3000) / 1000;
+      el.className = 'result busy';
+      el.textContent = 'Calculating… (search stops at ' + cap + ' s)';
+      return;
+    }
+    if (ui.gameOver) {
+      el.className = 'result over';
+      el.innerHTML = '<strong>Game over.</strong> ' + escapeHtml(ui.gameOver);
+      return;
+    }
+    if (!ui.suggestion) {
+      el.className = 'result idle';
+      el.textContent = 'No suggestion yet. Paint the position, pick the side to move, then press “Calculate best move”.';
+      return;
+    }
+
+    const r = ui.suggestion;
+    const proven = Math.abs(r.score) >= 900000;
+    let scoreText;
+    if (proven) {
+      if (r.score > 0) {
+        const plies = 1000000 - r.score;
+        const moves = Math.max(1, Math.ceil(plies / 2));
+        scoreText = 'forced win found (about ' + moves + ' move' + (moves === 1 ? '' : 's') + ')';
+      } else {
+        scoreText = 'forced loss found';
+      }
+    } else {
+      scoreText = 'heuristic score ' + (r.score / 100).toFixed(2) + ' for ' + Makhos.sideName(ui.side);
+    }
+
+    el.className = 'result has';
+    el.innerHTML =
+      '<div class="best-move"><span class="tag">Best move for ' + Makhos.sideName(ui.side) + '</span>' +
+      '<strong>' + escapeHtml(Makhos.moveText(r.move)) + '</strong></div>' +
+      '<div class="stats">depth ' + r.depth + ' · ' + Number(r.nodes).toLocaleString() + ' nodes · ' +
+      r.timeMs + ' ms · ' + escapeHtml(scoreText) + '</div>';
+  }
+
+  /* ---------- state rendering ---------- */
+
+  function renderState() {
+    const c = Makhos.pieceCounts(ui.board);
+    const rows = [
+      ['Side to move', Makhos.sideName(ui.side)],
+      ['Light pieces', c.light.total + ' (' + c.light.kings + ' king' + (c.light.kings === 1 ? '' : 's') + ')'],
+      ['Dark pieces', c.dark.total + ' (' + c.dark.kings + ' king' + (c.dark.kings === 1 ? '' : 's') + ')'],
+      ['Move number', String(ui.ply)],
+      ['Applied moves on tool', String(ui.history.length)],
+      ['Last action', ui.lastAction]
+    ];
+    $('statePanel').innerHTML = rows.map(function (row) {
+      return '<div><span>' + escapeHtml(row[0]) + '</span><strong>' + escapeHtml(row[1]) + '</strong></div>';
+    }).join('');
+  }
+
+  /* ---------- controls rendering ---------- */
+
+  function renderControls() {
+    $('turnLight').classList.toggle('active', ui.side === 1);
+    $('turnDark').classList.toggle('active', ui.side === -1);
+
+    const tools = document.querySelectorAll('#palette [data-tool]');
+    for (const btn of tools) btn.classList.toggle('active', btn.dataset.tool === ui.tool);
+
+    $('nextBtn').disabled = !ui.suggestion || ui.calculating;
+    $('undoBtn').disabled = ui.history.length === 0;
+
+    const calc = $('calculateBtn');
+    calc.disabled = ui.calculating;
+    calc.textContent = ui.calculating ? 'Calculating…' : 'Calculate best move';
+  }
+
+  /* ---------- actions ---------- */
+
+  function render() {
+    renderBoard();
+    renderResult();
+    renderState();
+    renderControls();
+    renderWalkthrough();
+  }
+
+  function loadPosition(placements, side, note) {
+    const board = new Array(64).fill(Makhos.EMPTY);
+    for (const placement of placements) board[placement[0] * 8 + placement[1]] = placement[2];
+    ui.board = board;
+    ui.side = side;
+    ui.ply = 1;
+    ui.noProgress = 0;
+    ui.history = [];
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.calculating = false;
+    ui.lastAction = note;
+    render();
+  }
+
+  function setSide(side) {
+    ui.side = side;
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.lastAction = 'Side to move set to ' + Makhos.sideName(side);
+    render();
+  }
+
+  function paint(idx, piece) {
+    ui.board[idx] = piece;
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.history = [];
+    ui.lastAction = 'Edited ' + Makhos.squareName(idx);
+    render();
+  }
+
+  function nextMove() {
+    if (!ui.suggestion || ui.calculating) return;
+    ui.history.push({
+      board: ui.board.slice(),
+      side: ui.side,
+      ply: ui.ply,
+      noProgress: ui.noProgress
+    });
+    const move = ui.suggestion.move;
+    const nextState = Makhos.applyMove({
+      board: ui.board,
+      side: ui.side,
+      ply: ui.ply,
+      noProgress: ui.noProgress
+    }, move);
+    ui.board = nextState.board;
+    ui.side = nextState.side;
+    ui.ply = nextState.ply;
+    ui.noProgress = nextState.noProgress;
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.lastAction = 'Applied ' + Makhos.moveText(move);
+    render();
+  }
+
+  function undo() {
+    if (ui.history.length === 0) return;
+    const prev = ui.history.pop();
+    ui.board = prev.board;
+    ui.side = prev.side;
+    ui.ply = prev.ply;
+    ui.noProgress = prev.noProgress;
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.lastAction = 'Undid the last applied move';
+    render();
+  }
+
+  function resetStart() {
+    ui.board = Makhos.initialBoard();
+    ui.side = -1;
+    ui.ply = 1;
+    ui.noProgress = 0;
+    ui.history = [];
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.calculating = false;
+    ui.lastAction = 'Reset to the starting position';
+    render();
+  }
+
+  function clearBoard() {
+    ui.board = new Array(64).fill(Makhos.EMPTY);
+    ui.ply = 1;
+    ui.noProgress = 0;
+    ui.history = [];
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.calculating = false;
+    ui.lastAction = 'Cleared the board';
+    render();
+  }
+
+  function calculate() {
+    if (ui.calculating) return;
+
+    const state = {
+      board: ui.board.slice(),
+      side: ui.side,
+      ply: ui.ply,
+      noProgress: ui.noProgress
+    };
+    const budget = Number($('budget').value) || 3000;
+
+    const counts = Makhos.pieceCounts(state.board);
+    const own = state.side === 1 ? counts.light.total : counts.dark.total;
+    if (own === 0) {
+      ui.suggestion = null;
+      ui.gameOver = Makhos.sideName(state.side) + ' has no pieces — ' +
+        Makhos.sideName(Makhos.opponent(state.side)) + ' wins.';
+      ui.lastAction = 'Calculate: game over';
+      render();
+      return;
+    }
+
+    const legal = Makhos.legalMoves(state);
+    if (legal.length === 0) {
+      ui.suggestion = null;
+      ui.gameOver = Makhos.sideName(state.side) + ' has no legal moves — ' +
+        Makhos.sideName(Makhos.opponent(state.side)) + ' wins.';
+      ui.lastAction = 'Calculate: game over';
+      render();
+      return;
+    }
+
+    ui.calculating = true;
+    ui.suggestion = null;
+    ui.gameOver = null;
+    ui.lastAction = 'Calculating…';
+    render();
+
+    window.setTimeout(function () {
+      let result;
+      try {
+        result = Makhos.calculateBestMove(state, budget);
+      } catch (err) {
+        console.error(err);
+        result = { status: 'error', message: String(err) };
+      }
+
+      ui.calculating = false;
+      if (result.status === 'ok') {
+        ui.suggestion = result;
+        ui.lastAction = 'Calculated best move at depth ' + result.depth;
+      } else if (result.status === 'gameover') {
+        ui.suggestion = null;
+        ui.gameOver = Makhos.sideName(state.side) + ' has no legal moves — ' +
+          Makhos.sideName(Makhos.opponent(state.side)) + ' wins.';
+        ui.lastAction = 'Calculate: game over';
+      } else {
+        ui.suggestion = null;
+        ui.gameOver = 'Calculation failed: ' + result.message;
+        ui.lastAction = 'Calculate: failed';
+      }
+      render();
+    }, 40);
+  }
+
+  /* ---------- guided walkthroughs ---------- */
+
+  const scenarios = [
+    {
+      name: 'Your move',
+      desc: 'A quiet mid-game with Light to move. Watch the full loop: calculate, apply with Next, then undo.',
+      setup: function () {
+        loadPosition([
+          [1, 0, Makhos.L_MAN], [1, 2, Makhos.L_MAN], [1, 4, Makhos.L_MAN],
+          [6, 1, Makhos.D_MAN], [6, 3, Makhos.D_MAN], [6, 5, Makhos.D_MAN]
+        ], 1, 'Sample mid-game loaded — Light to move');
+      },
+      steps: [
+        { label: 'Calculate the best move for Light', run: calculate },
+        { label: 'Apply it with Next (updates the tool board)', run: nextMove },
+        { label: 'Undo the applied move', run: undo }
+      ]
+    },
+    {
+      name: 'Forced multi-jump',
+      desc: 'Light has a compulsory triple capture available, ending in promotion. Captures are forced, so Calculate must return that sequence.',
+      setup: function () {
+        loadPosition([
+          [1, 0, Makhos.L_MAN],
+          [2, 1, Makhos.D_MAN], [4, 3, Makhos.D_MAN], [6, 5, Makhos.D_MAN]
+        ], 1, 'Forced-capture position loaded — Light to move');
+      },
+      steps: [
+        { label: 'Calculate — a capture is compulsory', run: calculate },
+        { label: 'Apply the triple jump and promotion with Next', run: nextMove }
+      ]
+    },
+    {
+      name: 'Opponent’s turn',
+      desc: 'The same position, but now you want the opponent’s best move. Switch the side to move, then calculate.',
+      setup: function () {
+        loadPosition([
+          [1, 0, Makhos.L_MAN], [1, 2, Makhos.L_MAN], [1, 4, Makhos.L_MAN],
+          [6, 1, Makhos.D_MAN], [6, 3, Makhos.D_MAN], [6, 5, Makhos.D_MAN]
+        ], 1, 'Sample mid-game loaded — currently Light to move');
+      },
+      steps: [
+        { label: 'Select Dark as the side to move', run: function () { setSide(-1); } },
+        { label: 'Calculate the best move for Dark', run: calculate }
+      ]
+    },
+    {
+      name: 'Game over',
+      desc: 'Light has no pieces left. The calculator should declare the game over instead of inventing a move.',
+      setup: function () {
+        loadPosition([
+          [7, 6, Makhos.D_KING], [1, 0, Makhos.D_MAN]
+        ], 1, 'No-pieces position loaded — Light to move');
+      },
+      steps: [
+        { label: 'Calculate — expect “game over”, not a move', run: calculate }
+      ]
+    }
+  ];
+
+  function renderWalkthrough() {
+    const tabs = $('scenarioTabs');
+    tabs.innerHTML = scenarios.map(function (s, i) {
+      return '<button type="button" class="tab' + (i === activeScenario ? ' active' : '') +
+             '" data-tab="' + i + '">' + escapeHtml(s.name) + '</button>';
+    }).join('');
+
+    const body = $('scenarioBody');
+    if (activeScenario < 0) {
+      body.innerHTML = '<p class="scenario-desc">Pick a scenario to begin. The board resets to a known position each time.</p>';
+      return;
+    }
+
+    const s = scenarios[activeScenario];
+    const stepsHtml = s.steps.map(function (step, k) {
+      const state = k < scenarioStep ? 'done' : (k === scenarioStep ? 'current' : 'locked');
+      return '<button type="button" class="step ' + state + '" data-step="' + k + '"' +
+             (state === 'current' ? '' : ' disabled') + '>' +
+             (k + 1) + '. ' + escapeHtml(step.label) + '</button>';
+    }).join('');
+
+    body.innerHTML =
+      '<p class="scenario-desc">' + escapeHtml(s.desc) + '</p>' +
+      '<div class="steps">' + stepsHtml + '</div>' +
+      '<button type="button" class="btn ghost" id="restartScenario">Restart this scenario</button>';
+  }
+
+  /* ---------- wiring ---------- */
+
+  $('board').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-idx]');
+    if (!btn) return;
+    const idx = Number(btn.dataset.idx);
+    const piece = TOOL_PIECES[ui.tool];
+    if (piece !== Makhos.EMPTY && !Makhos.isPlayable(Math.floor(idx / 8), idx % 8)) return;
+    paint(idx, piece);
+  });
+
+  $('board').addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+    const btn = e.target.closest('[data-idx]');
+    if (!btn) return;
+    paint(Number(btn.dataset.idx), Makhos.EMPTY);
+  });
+
+  $('palette').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-tool]');
+    if (!btn) return;
+    ui.tool = btn.dataset.tool;
+    render();
+  });
+
+  $('turnLight').addEventListener('click', function () { setSide(1); });
+  $('turnDark').addEventListener('click', function () { setSide(-1); });
+  $('calculateBtn').addEventListener('click', calculate);
+  $('nextBtn').addEventListener('click', nextMove);
+  $('undoBtn').addEventListener('click', undo);
+  $('resetBtn').addEventListener('click', resetStart);
+  $('clearBtn').addEventListener('click', clearBoard);
+  $('flipBtn').addEventListener('click', function () {
+    ui.flipped = !ui.flipped;
+    render();
+  });
+
+  $('scenarioTabs').addEventListener('click', function (e) {
+    const btn = e.target.closest('[data-tab]');
+    if (!btn) return;
+    activeScenario = Number(btn.dataset.tab);
+    scenarioStep = 0;
+    scenarios[activeScenario].setup();
+    render();
+  });
+
+  $('scenarioBody').addEventListener('click', function (e) {
+    if (e.target.id === 'restartScenario') {
+      if (activeScenario < 0) return;
+      scenarioStep = 0;
+      scenarios[activeScenario].setup();
+      render();
+      return;
+    }
+    const btn = e.target.closest('[data-step]');
+    if (!btn || btn.disabled) return;
+    const k = Number(btn.dataset.step);
+    if (k !== scenarioStep) return;
+    scenarios[activeScenario].steps[k].run();
+    scenarioStep++;
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
