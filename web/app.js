@@ -3,6 +3,10 @@
 
   const API_BASE = '/api/v1';
   const TOOL_PIECES = { lm: 1, lk: 2, dm: -1, dk: -2, erase: 0 };
+  const PLAYER_SIDE = -1; // Dark (black)
+  const AUTO_MOVE_KEY = 'makhos.autoMove';
+  const AUTO_CALC_DELAY_MS = 400;
+  const AUTO_APPLY_DELAY_MS = 800;
 
   function $(id) {
     return document.getElementById(id);
@@ -27,10 +31,47 @@
     return side === 1 ? 'Light' : 'Dark';
   }
 
+  function sideLabel(side) {
+    return side === PLAYER_SIDE ? 'Dark (you)' : 'Light (opponent)';
+  }
+
+  function loadAutoMove() {
+    try {
+      const stored = localStorage.getItem(AUTO_MOVE_KEY);
+      return stored === null ? true : stored === 'true';
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function saveAutoMove(value) {
+    try {
+      localStorage.setItem(AUTO_MOVE_KEY, String(value));
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  const SQUARE_NUMBERS = (function () {
+    const numbers = new Array(64).fill(0);
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 8; col++) {
+        if ((row + col) % 2 !== 1) continue;
+        const base = (7 - row) * 4;
+        const within = col % 2 === 0 ? 4 - col / 2 : 4 - (col - 1) / 2;
+        numbers[row * 8 + col] = base + within;
+      }
+    }
+    return numbers;
+  })();
+
+  function squareNumber(cell) {
+    return SQUARE_NUMBERS[cell] || 0;
+  }
+
   function squareName(cell) {
-    const file = 'abcdefgh'[cell % 8];
-    const rank = 8 - Math.floor(cell / 8);
-    return file + rank;
+    const number = SQUARE_NUMBERS[cell];
+    return number ? String(number) : 'cell ' + (cell + 1);
   }
 
   function isPlayableCell(cell) {
@@ -60,9 +101,18 @@
     return moveText(move) + (captures.length ? ' — captures ' + captures.join(', ') : '');
   }
 
+  function cloneMove(move) {
+    return {
+      from: move.from,
+      path: move.path.slice(),
+      captured: move.captured.slice(),
+      promotes: move.promotes
+    };
+  }
+
   const ui = {
     board: startBoard(),
-    side: -1,
+    side: PLAYER_SIDE,
     ply: 1,
     noProgress: 0,
     history: [],
@@ -74,15 +124,22 @@
     selection: null,
     chooser: null,
     tool: 'select',
-    flipped: false,
     calculating: false,
     gameOver: null,
+    autoMove: loadAutoMove(),
+    autoApplyArmed: true, // a fresh page load counts as an auto-move trigger
+    pendingAutoApply: false,
+    moveHighlight: null,
     lastAction: 'Loaded the starting position'
   };
 
   let activeScenario = -1;
   let scenarioStep = 0;
   let syncToken = 0;
+  let calcRequestId = 0;
+  let autoCalcTimer = null;
+  let autoApplyTimer = null;
+  let autoApplySuggestion = null;
   let drag = null;
 
   /* ---------- API ---------- */
@@ -127,8 +184,64 @@
     return response.json();
   }
 
+  function canAutoCalculate() {
+    return !ui.offline && !ui.syncing && !ui.gameOver && ui.side === PLAYER_SIDE;
+  }
+
+  function cancelAutoCalc() {
+    if (autoCalcTimer !== null) {
+      clearTimeout(autoCalcTimer);
+      autoCalcTimer = null;
+    }
+  }
+
+  function scheduleAutoCalculate() {
+    cancelAutoCalc();
+    if (!canAutoCalculate()) return;
+    autoCalcTimer = setTimeout(function () {
+      autoCalcTimer = null;
+      if (canAutoCalculate()) calculate({ auto: true });
+    }, AUTO_CALC_DELAY_MS);
+  }
+
+  function cancelPendingAutoApply() {
+    if (autoApplyTimer !== null) {
+      clearTimeout(autoApplyTimer);
+      autoApplyTimer = null;
+    }
+    autoApplySuggestion = null;
+    ui.pendingAutoApply = false;
+  }
+
+  function scheduleAutoApply(data) {
+    if (!ui.autoMove || !ui.autoApplyArmed) return;
+    if (ui.side !== PLAYER_SIDE) return;
+    if (!data || data.status !== 'ok' || !data.bestMove) return;
+    if (drag !== null) return;
+
+    cancelPendingAutoApply();
+    autoApplySuggestion = data;
+    ui.pendingAutoApply = true;
+    autoApplyTimer = setTimeout(function () {
+      autoApplyTimer = null;
+      const suggestion = autoApplySuggestion;
+      autoApplySuggestion = null;
+      ui.pendingAutoApply = false;
+      if (drag !== null || ui.suggestion !== suggestion || ui.side !== PLAYER_SIDE) {
+        render();
+        return;
+      }
+      applyMove(suggestion.bestMove, 'Auto-applied');
+    }, AUTO_APPLY_DELAY_MS);
+    render();
+  }
+
   async function syncLegalMoves() {
     const token = ++syncToken;
+    calcRequestId += 1; // invalidate calculations for the previous position
+    ui.calculating = false;
+    cancelAutoCalc();
+    cancelPendingAutoApply();
     ui.syncing = true;
     ui.legalMoves = [];
     ui.selection = null;
@@ -141,9 +254,10 @@
       ui.offline = false;
       ui.legalMoves = data.moves || [];
       ui.gameOver = data.status === 'game_over'
-        ? sideName(ui.side) + ' has no legal moves — ' + sideName(-ui.side) + ' wins.'
+        ? sideLabel(ui.side) + ' has no legal moves — ' + sideLabel(-ui.side) + ' wins.'
         : null;
       render();
+      scheduleAutoCalculate();
     } catch (error) {
       if (token !== syncToken) return;
       ui.syncing = false;
@@ -181,6 +295,9 @@
 
   function paint(idx, piece) {
     ui.board[idx] = piece;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.suggestion = null;
     ui.selection = null;
     ui.chooser = null;
@@ -196,6 +313,9 @@
 
   function setSide(side) {
     ui.side = side;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.suggestion = null;
     ui.selection = null;
     ui.chooser = null;
@@ -203,7 +323,7 @@
     ui.history = [];
     ui.positionHistory = [];
     ui.noProgress = 0;
-    ui.lastAction = 'Side to move set to ' + sideName(side);
+    ui.lastAction = 'Side to move set to ' + sideLabel(side);
     render();
     syncLegalMoves();
   }
@@ -224,6 +344,9 @@
     ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.lastAction = note;
     render();
     syncLegalMoves();
@@ -231,7 +354,7 @@
 
   function resetStart() {
     ui.board = startBoard();
-    ui.side = -1;
+    ui.side = PLAYER_SIDE;
     ui.ply = 1;
     ui.noProgress = 0;
     ui.history = [];
@@ -241,6 +364,9 @@
     ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.lastAction = 'Reset to the starting position';
     render();
     syncLegalMoves();
@@ -257,6 +383,9 @@
     ui.chooser = null;
     ui.gameOver = null;
     ui.calculating = false;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.lastAction = 'Cleared the board';
     render();
     syncLegalMoves();
@@ -274,12 +403,18 @@
     ui.selection = null;
     ui.chooser = null;
     ui.gameOver = null;
+    ui.autoApplyArmed = false;
+    ui.moveHighlight = null;
+    cancelPendingAutoApply();
     ui.lastAction = 'Undid the last applied move';
     render();
     syncLegalMoves();
   }
 
   function applyMove(move, verb) {
+    const mover = ui.side;
+    cancelPendingAutoApply();
+    ui.autoApplyArmed = true;
     ui.history.push(snapshot());
     ui.positionHistory.push({ board: ui.board.slice(), side: ui.side });
 
@@ -298,6 +433,7 @@
     ui.selection = null;
     ui.chooser = null;
     ui.gameOver = null;
+    ui.moveHighlight = mover === PLAYER_SIDE ? { mover: mover, move: cloneMove(move) } : null;
     ui.lastAction = (verb || 'Played') + ' ' + moveText(move);
     render();
     syncLegalMoves();
@@ -308,39 +444,67 @@
     applyMove(ui.suggestion.bestMove, 'Applied');
   }
 
-  async function calculate() {
-    if (ui.calculating || ui.syncing || ui.offline) return;
+  function mirrorSampleOpponentMove() {
+    if (ui.legalMoves.length === 0) {
+      ui.lastAction = 'No legal move available to mirror.';
+      render();
+      return;
+    }
+    applyMove(ui.legalMoves[0], 'Mirrored');
+  }
 
+  function noteAutoMoveResume() {
+    ui.lastAction = 'Dark to move — auto-calculation resumes.';
+    render();
+  }
+
+  async function calculate(options) {
+    const opts = options || {};
+    if (ui.syncing || ui.offline) return;
+    if (ui.calculating && !opts.auto) return;
+
+    cancelAutoCalc();
+    cancelPendingAutoApply();
+
+    if (!opts.auto) ui.autoApplyArmed = ui.side === PLAYER_SIDE;
+
+    const requestId = ++calcRequestId;
     ui.calculating = true;
     ui.suggestion = null;
-    ui.selection = null;
-    ui.chooser = null;
+    if (!opts.auto) {
+      ui.selection = null;
+      ui.chooser = null;
+    }
     ui.gameOver = null;
-    ui.lastAction = 'Calculating…';
+    ui.lastAction = opts.auto ? 'Auto-calculating for Dark…' : 'Calculating…';
     render();
 
     try {
       const data = await postJson(API_BASE + '/best-move', bestMoveBody());
+      if (requestId !== calcRequestId) return; // superseded by a newer position or request
       ui.calculating = false;
       ui.offline = false;
 
       if (data.status === 'ok' && data.bestMove) {
         ui.suggestion = data;
-        ui.lastAction = 'Calculated best move at depth ' + data.depth;
+        ui.lastAction = (opts.auto ? 'Auto-calculated' : 'Calculated') + ' best move at depth ' + data.depth;
       } else if (data.status === 'draw') {
         ui.suggestion = null;
         ui.gameOver = 'Draw — ' + (data.reason || 'draw rule');
         ui.lastAction = 'Calculate: draw';
       } else if (data.status === 'game_over') {
         ui.suggestion = null;
-        ui.gameOver = sideName(ui.side) + ' has no legal moves — ' + sideName(-ui.side) + ' wins.';
+        ui.gameOver = sideLabel(ui.side) + ' has no legal moves — ' + sideLabel(-ui.side) + ' wins.';
         ui.lastAction = 'Calculate: game over';
       } else {
         ui.suggestion = null;
         ui.gameOver = 'Unexpected engine response.';
         ui.lastAction = 'Calculate: unexpected response';
       }
+
+      scheduleAutoApply(data);
     } catch (error) {
+      if (requestId !== calcRequestId) return;
       ui.calculating = false;
       ui.offline = true;
       ui.suggestion = null;
@@ -408,6 +572,8 @@
 
   function handleTap(idx) {
     if (ui.calculating) return;
+    ui.autoApplyArmed = false;
+    cancelPendingAutoApply();
 
     if (ui.syncing) {
       ui.lastAction = 'Syncing legal moves…';
@@ -469,6 +635,8 @@
     const cell = e.target.closest('[data-idx]');
     if (!cell) return;
 
+    ui.autoApplyArmed = false;
+    cancelPendingAutoApply();
     const idx = Number(cell.dataset.idx);
     const piece = ui.board[idx];
     const hasPiece = piece !== 0;
@@ -569,12 +737,30 @@
 
   /* ---------- rendering ---------- */
 
+  function cellCenter(cell) {
+    const row = Math.floor(cell / 8);
+    const col = cell % 8;
+    return { x: col * 100 + 50, y: row * 100 + 50 };
+  }
+
+  function renderMoveTrace() {
+    if (!ui.moveHighlight) return '';
+    const move = ui.moveHighlight.move;
+    const points = [move.from].concat(move.path).map(function (cell) {
+      const center = cellCenter(cell);
+      return center.x + ',' + center.y;
+    }).join(' ');
+    return '<svg class="move-trace" viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true">' +
+      '<defs><marker id="move-trace-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">' +
+      '<path d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>' +
+      '<polyline points="' + points + '" marker-end="url(#move-trace-arrow)"></polyline>' +
+      '</svg>';
+  }
+
   function renderBoard() {
     const out = [];
-    for (let displayRow = 0; displayRow < 8; displayRow++) {
-      for (let displayCol = 0; displayCol < 8; displayCol++) {
-        const row = ui.flipped ? 7 - displayRow : displayRow;
-        const col = ui.flipped ? 7 - displayCol : displayCol;
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 8; col++) {
         const idx = row * 8 + col;
         const piece = ui.board[idx];
 
@@ -594,25 +780,37 @@
           if (move.captured.indexOf(idx) !== -1) cls += ' suggest-captured';
         }
 
+        if (ui.moveHighlight) {
+          const last = ui.moveHighlight.move;
+          if (last.from === idx) cls += ' last-from';
+          for (let k = 0; k < last.path.length; k++) {
+            if (last.path[k] === idx) {
+              cls += ' last-path';
+              if (k === last.path.length - 1) cls += ' last-to';
+            }
+          }
+          if (last.captured.indexOf(idx) !== -1) cls += ' last-captured';
+        }
+
         if (ui.selection) {
           if (ui.selection.from === idx) cls += ' move-source';
           if (ui.selection.targets.has(idx)) cls += ' move-dest';
         }
 
+        const number = squareNumber(idx);
         let inner = '';
+        if (number) inner += '<span class="coord number">' + number + '</span>';
         if (piece) {
           inner += '<span class="piece ' + (piece > 0 ? 'light-piece' : 'dark-piece') +
                    (Math.abs(piece) === 2 ? ' king' : '') + '"></span>';
         }
-        if (displayRow === 7) inner += '<span class="coord file">' + 'abcdefgh'[col] + '</span>';
-        if (displayCol === 0) inner += '<span class="coord rank">' + (8 - row) + '</span>';
         if (badge) inner += '<span class="badge">' + badge + '</span>';
 
         out.push('<button type="button" class="' + cls + '" data-idx="' + idx +
                  '" aria-label="' + squareName(idx) + '">' + inner + '</button>');
       }
     }
-    $('board').innerHTML = out.join('');
+    $('board').innerHTML = out.join('') + renderMoveTrace();
   }
 
   function renderResult() {
@@ -640,7 +838,9 @@
     }
     if (!ui.suggestion) {
       el.className = 'result idle';
-      el.textContent = 'No suggestion yet. Set up the position, pick the side to move, then press “Calculate best move”.';
+      el.textContent = ui.side === PLAYER_SIDE
+        ? 'No suggestion yet. Auto-calculation runs after each change; press Calculate to re-run.'
+        : 'Opponent to move — mirror their move on the tool board. Auto-calculation is paused; Calculate gives a prediction.';
       return;
     }
 
@@ -653,7 +853,7 @@
     } else if (r.scoreType === 'draw') {
       scoreText = 'proven draw';
     } else {
-      scoreText = 'heuristic score ' + (r.score / 100).toFixed(2) + ' for ' + sideName(ui.side);
+      scoreText = 'heuristic score ' + (r.score / 100).toFixed(2) + ' for ' + sideLabel(ui.side);
     }
 
     const provenance = r.source === 'tablebase'
@@ -661,12 +861,25 @@
       : (r.proven ? 'search (proven)' : 'heuristic best (not solved)');
     const depthText = r.source === 'tablebase' ? 'tablebase' : 'depth ' + r.depth;
 
+    const tagText = ui.side === PLAYER_SIDE ? 'Best move for you (Dark)' : 'Opponent prediction (Light)';
+    const pendingText = ui.pendingAutoApply ? ' · auto-applying…' : '';
     el.className = 'result has';
     el.innerHTML =
-      '<div class="best-move"><span class="tag">Best move for ' + sideName(ui.side) + '</span>' +
+      '<div class="best-move"><span class="tag">' + tagText + '</span>' +
       '<strong>' + escapeHtml(moveText(r.bestMove)) + '</strong></div>' +
       '<div class="stats">' + escapeHtml(depthText) + ' · ' + Number(r.nodes).toLocaleString() + ' nodes · ' +
-      escapeHtml(provenance) + ' · ' + escapeHtml(scoreText) + '</div>';
+      escapeHtml(provenance) + ' · ' + escapeHtml(scoreText) + escapeHtml(pendingText) + '</div>';
+  }
+
+  function renderLastMove() {
+    const el = $('lastMove');
+    if (!ui.moveHighlight) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    el.hidden = false;
+    el.textContent = 'Move ' + moveText(ui.moveHighlight.move);
   }
 
   function positionWarning(board) {
@@ -732,11 +945,12 @@
     const darkKings = ui.board.filter(function (piece) { return piece === -2; }).length;
     const engine = ui.offline ? 'offline' : (ui.syncing ? 'syncing' : 'online');
     const rows = [
-      ['Side to move', sideName(ui.side)],
+      ['Side to move', sideLabel(ui.side)],
       ['Light pieces', light + ' (' + lightKings + ' king' + (lightKings === 1 ? '' : 's') + ')'],
       ['Dark pieces', dark + ' (' + darkKings + ' king' + (darkKings === 1 ? '' : 's') + ')'],
       ['Move number', String(ui.ply)],
       ['Applied moves on tool', String(ui.history.length)],
+      ['Auto-move', ui.autoMove ? 'on — best move, your turn' : 'off'],
       ['Engine', engine],
       ['Last action', ui.lastAction]
     ];
@@ -747,7 +961,7 @@
 
   function renderControls() {
     $('turnLight').classList.toggle('active', ui.side === 1);
-    $('turnDark').classList.toggle('active', ui.side === -1);
+    $('turnDark').classList.toggle('active', ui.side === PLAYER_SIDE);
 
     const tools = document.querySelectorAll('#palette [data-tool]');
     for (const button of tools) {
@@ -756,15 +970,19 @@
 
     $('nextBtn').disabled = !ui.suggestion || ui.calculating;
     $('undoBtn').disabled = ui.history.length === 0;
+    $('autoMoveToggle').checked = ui.autoMove;
 
     const calculateButton = $('calculateBtn');
     calculateButton.disabled = ui.calculating || ui.syncing || ui.offline;
-    calculateButton.textContent = ui.calculating ? 'Calculating…' : 'Calculate best move';
+    calculateButton.textContent = ui.calculating
+      ? 'Calculating…'
+      : (ui.side === PLAYER_SIDE ? 'Calculate best move' : 'Calculate prediction');
   }
 
   function render() {
     renderBoard();
     renderResult();
+    renderLastMove();
     renderWarning();
     renderChooser();
     renderState();
@@ -777,54 +995,55 @@
   const scenarios = [
     {
       name: 'Your move',
-      desc: 'A quiet mid-game with Light to move. Watch the full loop: calculate, apply with Next, then undo.',
+      desc: 'A quiet mid-game with Dark (you) to move. Auto-calculation runs for your side; auto-move applies the suggestion, or use Next if auto-move is off.',
       setup: function () {
         loadPosition([
           [1, 0, 1], [1, 2, 1], [1, 4, 1],
           [6, 1, -1], [6, 3, -1], [6, 5, -1]
-        ], 1, 'Sample mid-game loaded — Light to move');
+        ], PLAYER_SIDE, 'Sample mid-game loaded — Dark (you) to move');
       },
       steps: [
-        { label: 'Calculate the best move for Light', run: calculate },
-        { label: 'Apply it with Next (updates the tool board)', run: nextMove },
+        { label: 'Calculate the best move for Dark (auto-calc also runs)', run: calculate },
+        { label: 'Apply it with Next if auto-move is off', run: nextMove },
         { label: 'Undo the applied move', run: undo }
       ]
     },
     {
-      name: 'Forced multi-jump',
-      desc: 'Light has a compulsory triple capture available, ending in promotion. Captures are forced, so Calculate must return that sequence.',
-      setup: function () {
-        loadPosition([
-          [1, 0, 1],
-          [2, 1, -1], [4, 3, -1], [6, 5, -1]
-        ], 1, 'Forced-capture position loaded — Light to move');
-      },
-      steps: [
-        { label: 'Calculate — a capture is compulsory', run: calculate },
-        { label: 'Apply the triple jump and promotion with Next', run: nextMove }
-      ]
-    },
-    {
-      name: 'Opponent’s turn',
-      desc: 'The same position, but now you want the opponent’s best move. Switch the side to move, then calculate.',
+      name: 'Mirror the opponent',
+      desc: 'It is Light’s (the opponent’s) turn. Auto-calculation is paused; mirror the opponent’s real move onto the tool board, then Dark’s turn resumes and auto-move replies.',
       setup: function () {
         loadPosition([
           [1, 0, 1], [1, 2, 1], [1, 4, 1],
           [6, 1, -1], [6, 3, -1], [6, 5, -1]
-        ], 1, 'Sample mid-game loaded — currently Light to move');
+        ], 1, 'Light (opponent) to move — auto-calculation paused');
       },
       steps: [
-        { label: 'Select Dark as the side to move', run: function () { setSide(-1); } },
-        { label: 'Calculate the best move for Dark', run: calculate }
+        { label: 'Calculate — this is a prediction for Light', run: calculate },
+        { label: 'Mirror a sample Light move onto the tool board', run: mirrorSampleOpponentMove },
+        { label: 'Watch Dark’s auto-calculation and auto-move reply', run: noteAutoMoveResume }
+      ]
+    },
+    {
+      name: 'Forced multi-jump',
+      desc: 'Dark (you) has a compulsory triple capture ending in promotion. If auto-move is on, the best move applies automatically; otherwise press Next.',
+      setup: function () {
+        loadPosition([
+          [6, 7, -1],
+          [5, 6, 1], [3, 4, 1], [1, 2, 1]
+        ], PLAYER_SIDE, 'Forced-capture position loaded — Dark (you) to move');
+      },
+      steps: [
+        { label: 'Calculate — a capture is compulsory', run: calculate },
+        { label: 'Apply the triple jump (Next, or auto-applied)', run: nextMove }
       ]
     },
     {
       name: 'Game over',
-      desc: 'Light has no pieces left. The calculator should declare the game over instead of inventing a move.',
+      desc: 'Light (the opponent) has no pieces left. The calculator should declare the game over instead of inventing a move.',
       setup: function () {
         loadPosition([
           [7, 6, -2], [1, 0, -1]
-        ], 1, 'No-pieces position loaded — Light to move');
+        ], 1, 'No-pieces position loaded — Light (opponent) to move');
       },
       steps: [
         { label: 'Calculate — expect “game over”, not a move', run: calculate }
@@ -891,6 +1110,8 @@
   $('palette').addEventListener('click', function (e) {
     const button = e.target.closest('[data-tool]');
     if (!button) return;
+    ui.autoApplyArmed = false;
+    cancelPendingAutoApply();
     ui.tool = button.dataset.tool;
     ui.selection = null;
     ui.chooser = null;
@@ -913,14 +1134,19 @@
   });
 
   $('turnLight').addEventListener('click', function () { setSide(1); });
-  $('turnDark').addEventListener('click', function () { setSide(-1); });
-  $('calculateBtn').addEventListener('click', calculate);
+  $('turnDark').addEventListener('click', function () { setSide(PLAYER_SIDE); });
+  $('calculateBtn').addEventListener('click', function () { calculate(); });
   $('nextBtn').addEventListener('click', nextMove);
   $('undoBtn').addEventListener('click', undo);
   $('resetBtn').addEventListener('click', resetStart);
   $('clearBtn').addEventListener('click', clearBoard);
-  $('flipBtn').addEventListener('click', function () {
-    ui.flipped = !ui.flipped;
+  $('autoMoveToggle').addEventListener('change', function (event) {
+    ui.autoMove = event.target.checked;
+    saveAutoMove(ui.autoMove);
+    if (!ui.autoMove) cancelPendingAutoApply();
+    ui.lastAction = ui.autoMove
+      ? 'Auto-move enabled — plays the calculated best move for Dark.'
+      : 'Auto-move disabled.';
     render();
   });
 

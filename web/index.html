@@ -35,6 +35,7 @@
     </div>
 
     <div class="result idle" id="result" aria-live="polite"></div>
+    <div class="last-move" id="lastMove" hidden aria-live="polite"></div>
     <div class="warning" id="warning" hidden></div>
     <div class="chooser" id="chooser" hidden></div>
 
@@ -61,9 +62,14 @@
     <p class="hint">Drag a piece of the side to move to a highlighted square, or use Select / move and tap. Palette tools place pieces on click; Eraser clears. The palette is always available for setup.</p>
 
     <div class="side-toggle" role="group" aria-label="Side to move">
-      <button type="button" class="side-btn active" id="turnLight">Light to move</button>
-      <button type="button" class="side-btn" id="turnDark">Dark to move</button>
+      <button type="button" class="side-btn active" id="turnLight">Light to move (opponent)</button>
+      <button type="button" class="side-btn" id="turnDark">Dark to move (you)</button>
     </div>
+
+    <label class="auto-move-row" title="Auto-move plays the calculated best move for Dark on your turn; it waits while you set up or edit the position.">
+      <input type="checkbox" id="autoMoveToggle">
+      <span>Auto-move — play the best move for Dark (you)</span>
+    </label>
 
     <div class="controls">
       <button type="button" class="btn primary" id="calculateBtn">Calculate best move</button>
@@ -71,16 +77,15 @@
       <button type="button" class="btn" id="undoBtn" disabled>Undo</button>
       <button type="button" class="btn" id="resetBtn">Reset start</button>
       <button type="button" class="btn" id="clearBtn">Clear board</button>
-      <button type="button" class="btn" id="flipBtn">Flip board</button>
     </div>
 
-    <p class="hint">Search budget: 3,500,000 nodes (about one second on this machine); no wall-clock limit. The result comes from the deepest fully completed iteration.</p>
+    <p class="hint">You are always Dark (black); the board is fixed with your side at the bottom. The dark squares are numbered 1–32 from the bottom row right-to-left, then row by row upward. Auto-calculation runs for Dark after each position change; on Light's turn it pauses. The last Dark move stays highlighted until Light moves. Search budget: 3,500,000 nodes (about one second on this machine); no wall-clock limit. The result comes from the deepest fully completed iteration.</p>
   </section>
 
   <aside class="panel">
     <h2>Current state</h2>
     <div class="state" id="statePanel"></div>
-    <p class="hint">“Applied moves on tool” counts moves applied with <strong>Next</strong>, dragging, or tapping since the last board edit. Undo walks those back.</p>
+    <p class="hint">“Applied moves on tool” counts moves applied automatically or with <strong>Next</strong>, dragging, or tapping since the last board edit. Undo walks those back.</p>
   </aside>
 </main>
 

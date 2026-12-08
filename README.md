@@ -32,18 +32,26 @@ cargo run --release -p makhos-server -- --host 0.0.0.0 --port 8787 --tablebase-d
 
 ## How it works
 
-1. The client mirrors the live position with the palette (always available), or by dragging legal moves.
+1. The client mirrors the live position with the palette (always available), or by dragging legal moves. You are always Dark (black); the board is fixed with Dark at the bottom, and the side-to-move toggle lets you mirror either turn.
 2. After every position change the client calls `POST /api/v1/legal-moves`; the response drives drag/tap highlighting and move validation.
-3. **Calculate best move** calls `POST /api/v1/best-move`. The search uses a fixed **3,500,000-node budget** (about one second single-threaded on a typical desktop) with no wall-clock limit and returns the move from the deepest fully completed iteration.
-4. If the position has at most four pieces and the generated tablebase covers it, the answer is exact: shortest proven win, proven draw, or longest resistance in a proven loss.
-5. **Next** applies the move to the tool board; **Undo** walks applied moves back.
-6. You replicate the move on the real game platform by hand.
+3. When it is Dark's turn, the client automatically calls `POST /api/v1/best-move` after a 400 ms quiet period. On Light's turn auto-calculation is paused; **Calculate** still returns a manual prediction for Light.
+4. The search uses a fixed **3,500,000-node budget** (about one second single-threaded on a typical desktop) with no wall-clock limit and returns the move from the deepest fully completed iteration.
+5. If the position has at most four pieces and the generated tablebase covers it, the answer is exact: shortest proven win, proven draw, or longest resistance in a proven loss.
+6. **Auto-move** is on by default and stored in `localStorage`. The calculated best move is applied to the tool board after an 800 ms preview, on Dark's turn — on page load, after each applied move, or after an explicit Calculate. It waits while you set up or edit the position, and it never applies Light's moves. **Next** remains for applying a suggestion manually.
+7. After a Dark move, an amber trace of its from-square, path, and destination stays on the board, with a “Move 1 → …” label. It persists until Light moves or the position is edited; it never times out.
+8. **Next** applies the move to the tool board; **Undo** walks applied moves back, including auto-applied moves.
+9. You replicate the move on the real game platform by hand.
+
+### Board labels
+
+The UI numbers the 32 playable dark squares **1–32**: the bottom row is numbered right-to-left (`g1=1, e1=2, c1=3, a1=4`), then the next row right-to-left (`h2=5, f2=6, d2=7, b2=8`), continuing row by row upward to the top row (`h8=29 … b8=32`). The API still uses 64-cell indices; only the visible labels and move text use square numbers.
 
 ### Result labels
 
 - **tablebase (proven)** — exact endgame result from the DTM tables.
 - **search (proven)** — a proven win or loss found by search.
 - **heuristic best (not solved)** — the deepest completed-iteration choice under the evaluation; never presented as game-theoretically optimal.
+- **prediction** — a manual calculation for Light on the opponent's turn; shown for reference and never auto-applied.
 - **draw** — a rule draw (threefold repetition or 80 plies without progress); not a proof.
 
 ## Rules
@@ -156,6 +164,7 @@ Engine layout:
 
 ## Current scope
 
+- Player-side mode: you are always Dark; Light calculations are manual predictions and are never auto-applied.
 - Single-threaded search, handcrafted evaluation, no NNUE yet.
 - Tablebases cover 3–4 pieces; 5–6 piece tables are not generated.
 - One rule profile (official standard); the engine is structured so a rule-profile object can be added.
