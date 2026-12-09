@@ -247,6 +247,8 @@ main {
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .budget-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; flex-wrap: wrap; }
 .budget-row label { color: var(--muted); font-weight: 600; }
+.budget-row input[type="range"] { flex: 1; min-width: 140px; accent-color: var(--accent); }
+.budget-row output { min-width: 44px; text-align: right; font-weight: 700; color: var(--ink); }
 .budget-row select { padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font: inherit; }
 .result {
   margin-top: 12px;

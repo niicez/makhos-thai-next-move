@@ -37,7 +37,7 @@ cargo run --release -p makhos-server -- --host 0.0.0.0 --port 8787 --tablebase-d
 1. The client mirrors the live position with the palette (always available), or by dragging legal moves. You are always Dark (black); the board is fixed with Dark at the bottom, and the side-to-move toggle lets you mirror either turn.
 2. After every position change the client calls `POST /api/v1/legal-moves`; the response drives drag/tap highlighting and move validation.
 3. Auto-calculation is on by default and stored in `localStorage`; toggle it off to calculate manually. When on and it is Dark's turn, the client automatically calls `POST /api/v1/best-move` after a 400 ms quiet period. On Light's turn auto-calculation is paused; **Calculate** still returns a manual prediction for Light. **Cancel calculation** stops the client from waiting; the engine request may finish in the background.
-4. The search uses a fixed **50,000,000-node budget** and a parallel root search (up to `min(8, logical cores)` threads, capped by the number of root moves); on this machine it takes about 3 seconds. There is no wall-clock limit, and the result comes from the deepest fully completed iteration.
+4. The search uses the node budget selected in the UI (**1M–100M**, default 50M) and a parallel root search (up to `min(8, logical cores)` threads, capped by the number of root moves); at 50M it takes about 3 seconds on this machine. There is no wall-clock limit, and the result comes from the deepest fully completed iteration.
 5. If the position has at most four pieces and the generated tablebase covers it, the answer is exact: shortest proven win, proven draw, or longest resistance in a proven loss.
 6. **Auto-move** is on by default and stored in `localStorage`. The calculated best move is applied to the tool board after an 800 ms preview, on Dark's turn — on page load, after each applied move, or after an explicit Calculate. It waits while you set up or edit the position, and it never applies Light's moves. **Next** remains for applying a suggestion manually.
 7. After a Dark move, an amber trace of its from-square, path, and destination stays on the board, with a “Move 1 → …” label. It persists until Light moves or the position is edited; it never times out.
@@ -70,7 +70,7 @@ The engine implements the standard Thai Sports Association 2018 rules:
 ## Search and tablebases
 
 - **Search**: negamax alpha-beta with PVS, iterative deepening, move ordering, a Zobrist transposition table, and quiescence over forced capture chains. Root moves are searched in parallel; each thread has a private 262,144-entry TT and the 50M-node budget is shared. Proven wins/losses take precedence over heuristic scores; shorter wins and longer losses are preferred.
-- **Budget**: 50M nodes total across threads (about 3 seconds with 8 threads on this machine). A partial iteration at budget exhaustion is discarded; the result comes from the deepest completed depth. A proven result stops the search early.
+- **Budget**: 50M nodes by default (adjustable 1M–100M in the UI), total across threads; about 3 seconds at 50M with 8 threads on this machine. A partial iteration at budget exhaustion is discarded; the result comes from the deepest completed depth. A proven result stops the search early.
 - **Tablebases**: 3–4 piece distance-to-win tables generated locally by `makhos-tablegen`, loaded lazily by the server, and probed at the root and inside the search. Tables ignore repetition; the search history handles it. The 80-ply no-progress rule is applied at probe time (a win requiring more plies than remain becomes a draw).
 - The tablebase files live under `data/tablebases/` and are gitignored; regenerate or delete them freely.
 
@@ -165,6 +165,8 @@ Engine layout:
 - `engine/src/tablebase.rs` — 3–4 piece DTM generation and probing.
 - `engine/src/eval.rs` — material + advancement placeholder; tune here.
 - `engine/src/zobrist.rs` — position hashing.
+
+See [`docs/engine-algorithms.md`](docs/engine-algorithms.md) for the full algorithm inventory, configuration reference, tuning playbook, and improvement roadmap.
 
 ## Current scope
 

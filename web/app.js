@@ -6,6 +6,11 @@
   const PLAYER_SIDE = -1; // Dark (black)
   const AUTO_MOVE_KEY = 'makhos.autoMove';
   const AUTO_CALC_KEY = 'makhos.autoCalc';
+  const MAX_NODES_KEY = 'makhos.maxNodes';
+  const NODES_MIN = 1_000_000;
+  const NODES_MAX = 100_000_000;
+  const NODES_DEFAULT = 50_000_000;
+  const NODES_STEP = 1_000_000;
   const AUTO_CALC_DELAY_MS = 400;
   const AUTO_APPLY_DELAY_MS = 800;
 
@@ -51,6 +56,36 @@
     } catch (err) {
       /* storage unavailable */
     }
+  }
+
+  function clampNodes(value, min, max, step) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return min;
+    const clamped = Math.min(max, Math.max(min, number));
+    return Math.round(clamped / step) * step;
+  }
+
+  function loadStoredNumber(key, fallback, min, max, step) {
+    try {
+      const stored = localStorage.getItem(key);
+      if (stored === null) return fallback;
+      const number = Number(stored);
+      return Number.isFinite(number) ? clampNodes(number, min, max, step) : fallback;
+    } catch (err) {
+      return fallback;
+    }
+  }
+
+  function saveStoredNumber(key, value) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch (err) {
+      /* storage unavailable */
+    }
+  }
+
+  function formatNodes(value) {
+    return value / 1_000_000 + 'M';
   }
 
   const SQUARE_NUMBERS = (function () {
@@ -130,6 +165,7 @@
     gameOver: null,
     autoCalc: loadStoredBoolean(AUTO_CALC_KEY, true),
     autoMove: loadStoredBoolean(AUTO_MOVE_KEY, true),
+    maxNodes: loadStoredNumber(MAX_NODES_KEY, NODES_DEFAULT, NODES_MIN, NODES_MAX, NODES_STEP),
     autoApplyArmed: true, // a fresh page load counts as an auto-move trigger
     pendingAutoApply: false,
     moveHighlight: null,
@@ -165,7 +201,8 @@
           sideToMove: entry.side === 1 ? 'light' : 'dark'
         };
       }),
-      noProgress: ui.noProgress
+      noProgress: ui.noProgress,
+      maxNodes: ui.maxNodes
     };
   }
 
@@ -995,6 +1032,7 @@
       ['Applied moves on tool', String(ui.history.length)],
       ['Auto-calculate', ui.autoCalc ? 'on' : 'off'],
       ['Auto-move', ui.autoMove ? 'on — best move, your turn' : 'off'],
+      ['Search nodes', formatNodes(ui.maxNodes)],
       ['Engine', engine],
       ['Last action', ui.lastAction]
     ];
@@ -1016,6 +1054,8 @@
     $('undoBtn').disabled = ui.history.length === 0;
     $('autoCalcToggle').checked = ui.autoCalc;
     $('autoMoveToggle').checked = ui.autoMove;
+    $('nodesRange').value = String(ui.maxNodes);
+    $('nodesValue').textContent = formatNodes(ui.maxNodes);
     $('cancelBtn').disabled = !(ui.calculating || ui.pendingAutoApply);
 
     const calculateButton = $('calculateBtn');
@@ -1206,6 +1246,15 @@
     ui.lastAction = ui.autoMove
       ? 'Auto-move enabled — plays the calculated best move for Dark.'
       : 'Auto-move disabled.';
+    render();
+  });
+  $('nodesRange').addEventListener('input', function (event) {
+    ui.maxNodes = clampNodes(Number(event.target.value), NODES_MIN, NODES_MAX, NODES_STEP);
+    $('nodesValue').textContent = formatNodes(ui.maxNodes);
+  });
+  $('nodesRange').addEventListener('change', function () {
+    saveStoredNumber(MAX_NODES_KEY, ui.maxNodes);
+    ui.lastAction = 'Search budget set to ' + formatNodes(ui.maxNodes) + ' nodes.';
     render();
   });
 
